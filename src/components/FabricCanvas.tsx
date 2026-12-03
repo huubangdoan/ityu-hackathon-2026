@@ -34,7 +34,6 @@ interface FabricCanvasProps {
   onRotate: (uid: string, angle?: number, phase?: 'start' | 'end') => void;
   onDelete: (uid: string, fromMove?: boolean) => void;
   onDropNewPiece: (pieceId: string, point: { x: number; y: number }) => void;
-  onResizeSheet: (dimension: 'L' | 'W', value: number) => void;
 }
 
 interface DragState {
@@ -94,7 +93,6 @@ export function FabricCanvas({
   onRotate,
   onDelete,
   onDropNewPiece,
-  onResizeSheet,
 }: FabricCanvasProps) {
   const copy = I18N[locale];
   const reduceMotion = useReducedMotion() ?? false;
@@ -310,9 +308,9 @@ export function FabricCanvas({
               <span>{Math.round(zoom * 100).toLocaleString()}%</span>
             </div>
             <div className="canvas-size-controls" aria-label={copy.sheetSizeAria}>
-              <label>L <input aria-label={copy.sheetLengthInputAria} type="number" min="1" value={preset.sheetL} onChange={(e) => onResizeSheet('L', Number(e.target.value))} /></label>
+              <label>L <input aria-label={copy.sheetLengthInputAria} type="text" value={preset.sheetL} readOnly /></label>
               <span>×</span>
-              <label>W <input aria-label={copy.sheetWidthInputAria} type="number" min="1" value={preset.sheetW} onChange={(e) => onResizeSheet('W', Number(e.target.value))} /></label>
+              <label>W <input aria-label={copy.sheetWidthInputAria} type="text" value={preset.sheetW} readOnly /></label>
               <span>mm</span>
             </div>
           </div>

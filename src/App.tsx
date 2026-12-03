@@ -3,6 +3,7 @@ import { check } from './checker.ts';
 import { FabricCanvas } from './components/FabricCanvas.tsx';
 import { type AnimationPhase } from './components/GarmentAssembly.tsx';
 import { HeaderBar } from './components/HeaderBar.tsx';
+import { InteractiveGuide } from './components/InteractiveGuide.tsx';
 import { RulesSlideshow } from './components/RulesSlideshow.tsx';
 import { KEYBOARD_SHORTCUTS, UI_CONFIG } from './config/constants.ts';
 import { I18N, type Locale } from './config/i18n.ts';
@@ -36,6 +37,11 @@ export function App() {
     try { return localStorage.getItem('hackathon-rules-seen-v2') !== '1'; }
     catch { return true; }
   });
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const [guideAutoPending, setGuideAutoPending] = useState(() => {
+    try { return localStorage.getItem('hackathon-interactive-guide-seen-v1') !== '1'; }
+    catch { return true; }
+  });
   const [items, setItems] = useState<PlacedItem[]>([]);
   const [animatedPieceUids, setAnimatedPieceUids] = useState<ReadonlySet<string>>(() => new Set());
   const [cutItems] = useState<PlacedItem[]>([]);
@@ -60,6 +66,18 @@ export function App() {
   const closeRules = useCallback(() => {
     try { localStorage.setItem('hackathon-rules-seen-v2', '1'); } catch {}
     setIsRulesOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (!isRulesOpen && guideAutoPending) {
+      setGuideAutoPending(false);
+      setIsGuideOpen(true);
+    }
+  }, [isRulesOpen, guideAutoPending]);
+
+  const closeGuide = useCallback(() => {
+    try { localStorage.setItem('hackathon-interactive-guide-seen-v1', '1'); } catch {}
+    setIsGuideOpen(false);
   }, []);
 
   const rememberItems = useCallback(() => {
@@ -267,12 +285,6 @@ export function App() {
     }
   }, [items, outputJson, preset, selectedUid]);
 
-  const resizeSheet = (dimension: 'L' | 'W', value: number) => {
-    if (!Number.isFinite(value) || value < 1) return;
-    setSubmittedStats(null);
-    try { const data = JSON.parse(inputJson); data[dimension] = value; const nextJson=formatInputJson(JSON.stringify(data)); setInputJson(nextJson); applyJson(nextJson); }
-    catch { setSourcePresets(current => ({ ...current, [activeSourceId]: { ...current[activeSourceId], sheetL: dimension === 'L' ? value : current[activeSourceId].sheetL, sheetW: dimension === 'W' ? value : current[activeSourceId].sheetW } })); }
-  };
   const handleAddSet = () => {
     const currentItems = itemsRef.current;
     const activePieces = sourcePresets[activeSourceId]?.pieces ?? [];
@@ -452,6 +464,7 @@ export function App() {
         locale={locale}
         onSelectLocale={setLocale}
         onOpenRules={() => setIsRulesOpen(true)}
+        onOpenGuide={() => setIsGuideOpen(true)}
       />
 
       <main className="workspace-grid">
@@ -487,7 +500,6 @@ export function App() {
           onRotate={handleRotate}
           onDelete={handleDelete}
           onDropNewPiece={(pieceId, pt) => handleAddPiece(pieceId, pt)}
-          onResizeSheet={resizeSheet}
         />
 
         <div className="layout-summary panel">
@@ -522,6 +534,7 @@ export function App() {
         </section>
       </div>}
       {isRulesOpen && <RulesSlideshow locale={locale} onClose={closeRules} />}
+      {isGuideOpen && <InteractiveGuide locale={locale} onClose={closeGuide} />}
     </div>
   );
 }
