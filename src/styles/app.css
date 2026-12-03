@@ -1315,18 +1315,23 @@ button:active:not(:disabled), [role="button"]:not(.piece-rotate-handle):active:n
   .canvas-hint { width: 100%; text-align: left; line-height: 1.4; }
   .canvas-toolbar-row { align-items:flex-start; flex-wrap:wrap; }
   .canvas-view-controls {
-    width: auto;
+    width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
     justify-content: flex-start;
-    gap: 6px;
+    gap: 4px;
   }
-  .canvas-toolbar-actions { flex-wrap:wrap; justify-content:flex-end; margin-left:auto; }
-  .canvas-toolbar-actions .btn { min-height:36px; padding:7px 8px; font-size:.74rem; }
-  .canvas-zoom-controls { flex: 0 0 auto; justify-content: flex-start; gap: 3px; padding: 2px 4px; }
-  .canvas-zoom-controls button { width: 21px; height: 21px; font-size: .9rem; }
-  .canvas-zoom-controls input { flex: 0 1 58px; width: 58px; min-width: 44px; }
-  .canvas-zoom-controls span { min-width: 29px; }
-  .canvas-size-controls { gap: 3px; font-size: .68rem; }
-  .canvas-size-controls input { width: 58px; padding: 5px 4px; font-size: .7rem; }
+  .canvas-toolbar-actions { display:grid; width:100%; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:stretch; gap:6px; margin-left:0; }
+  .canvas-toolbar-actions .header-violations-wrap { min-width:0; }
+  .canvas-toolbar-actions .header-violations,
+  .canvas-toolbar-actions > .btn { width:100%; min-width:0; min-height:36px; justify-content:center; padding:7px 4px; font-size:.74rem; white-space:nowrap; }
+  .canvas-zoom-controls { flex:0 0 auto; min-width:0; justify-content:flex-start; gap:2px; padding:2px 3px; }
+  .canvas-zoom-controls button { flex:0 0 19px; width:19px; height:21px; font-size:.82rem; }
+  .canvas-zoom-controls input { flex:1 1 48px; width:48px; min-width:40px; }
+  .canvas-zoom-controls span { min-width:27px; font-size:.64rem; }
+  .canvas-size-controls { flex:1 1 auto; min-width:0; gap:2px; font-size:.64rem; }
+  .canvas-size-controls label { gap:3px; }
+  .canvas-size-controls input { flex:1 1 0; width:45px; min-width:38px; padding:4px 2px; font-size:.65rem; }
   .quick-actions { flex-wrap: wrap; }
   .canvas-stage { min-height: 0; }
 
@@ -1355,9 +1360,9 @@ button:active:not(:disabled), [role="button"]:not(.piece-rotate-handle):active:n
   .canvas-toolbar-row { align-items:center; }
   .canvas-toolbar-actions { gap:3px; }
   .canvas-toolbar-actions .btn { padding:5px; font-size:.65rem; }
-  .canvas-zoom-controls { width: auto; }
+  .canvas-zoom-controls { width:auto; }
   .canvas-size-controls { justify-content: center; }
-  .canvas-size-controls input { width: 58px; }
+  .canvas-size-controls input { width:42px; min-width:36px; }
   .canvas-panel { height: 68dvh; min-height: 400px; }
 }
 
