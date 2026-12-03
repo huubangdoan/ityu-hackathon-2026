@@ -15,7 +15,7 @@ const slideCopy = {
     { title: 'Xoay được, không lật', body: 'Đúng: xoay ngược chiều kim đồng hồ quanh G. Sai: lật gương làm đổi hình trái/phải. Góc xoay hợp lệ từ 0° đến dưới 360°.', tag: 'XOAY MẢNH' },
     { title: 'Nằm gọn trong tấm vải', body: 'Đúng: mảnh nằm trong vải hoặc chạm mép. Sai: chỉ một phần mảnh nhô ra ngoài cũng vi phạm. Vải mặc định 6000 × 1500 mm.', tag: 'BIÊN VẢI' },
     { title: 'Chừa khe tối thiểu 1 mm', body: 'Đúng: hai đường viền cách nhau ít nhất 1 mm. Sai: khe nhỏ hơn 1 mm hoặc hai mảnh chồng lên nhau.', tag: 'KHE DAO' },
-    { title: 'Đọc JSON đầu ra', body: 'Mỗi placement mô tả một mảnh: set_id là mã bộ, piece_id là tên mảnh như D1, rotation là góc xoay, x và y là tọa độ góc dưới trái của ô đặt 2R.', tag: 'OUTPUT' },
+    { title: 'Đọc JSON đầu ra', body: 'Mỗi placement có set_id và piece_id. Mảnh đa giác ghi vertices theo các cặp [x, y]; cách xuống dòng không bắt buộc. Mảnh tròn ghi center là tọa độ tâm; bán kính lấy từ JSON đầu vào.', tag: 'OUTPUT' },
   ],
   en: [
     { title: 'Welcome to IT Hackathon 2026 - HCMIU', body: 'These slides explain the data, piece placement, and rules in the challenge.', tag: 'WELCOME' },
@@ -24,7 +24,7 @@ const slideCopy = {
     { title: 'Rotate; do not flip', body: 'Correct: rotate counter-clockwise around G. Incorrect: mirror the piece, changing its left/right shape. Valid rotation is from 0° to below 360°.', tag: 'ROTATION' },
     { title: 'Keep pieces inside the fabric', body: 'Correct: a piece stays inside or touches the edge. Incorrect: any part extending beyond the sheet violates the rule. Default fabric: 6000 × 1500 mm.', tag: 'SHEET BOUNDS' },
     { title: 'Leave at least 1 mm', body: 'Correct: piece outlines are at least 1 mm apart. Incorrect: a smaller gap or overlapping pieces violates the rule.', tag: 'CUTTING GAP' },
-    { title: 'Read the output JSON', body: 'Each placement describes one piece: set_id is the set, piece_id is the name such as D1, rotation is the angle, and x/y are the bottom-left coordinates of its 2R placement box.', tag: 'OUTPUT' },
+    { title: 'Read the output JSON', body: 'Each placement has set_id and piece_id. Polygon pieces use vertices as [x, y] pairs; line breaks are optional. Circles use center for the center coordinates, and the radius comes from the input JSON.', tag: 'OUTPUT' },
   ],
 } satisfies Record<Locale, Array<{ title: string; body: string; tag: string }>>;
 
@@ -174,23 +174,22 @@ function RuleIllustration({ index, locale }: { index: number; locale: Locale }) 
       </>}
       {index === 6 && <>
         <rect x="20" y="28" width="300" height="174" rx="10" className="code-panel" />
-        <text x="38" y="50" className="code-text">{`{`}</text>
-        <text x="48" y="75" className="code-text">{`"set_id": 1,`}</text>
-        <text x="48" y="100" className="code-text">{`"piece_id": "D1",`}</text>
-        <text x="48" y="125" className="code-text">{`"rotation": 30,`}</text>
-        <text x="48" y="150" className="code-text">{`"x": 420,`}</text>
-        <text x="48" y="175" className="code-text">{`"y": 60`}</text>
-        <text x="38" y="194" className="code-text">{`}`}</text>
+        <text x="38" y="46" className="code-text">{`{`}</text>
+        <text x="46" y="63" className="code-text">{`"set_id": 1,`}</text>
+        <text x="46" y="80" className="code-text">{`"piece_id": "D1",`}</text>
+        <text x="46" y="97" className="code-text">{`"vertices": [[420,60],`}</text>
+        <text x="46" y="114" className="code-text">{`              [510,60],...]`}</text>
+        <text x="38" y="131" className="code-text">{`}`}</text>
+        <text x="38" y="153" className="code-text">{`{"piece_id":"C1",`}</text>
+        <text x="46" y="170" className="code-text">{`"center": [260,50]}`}</text>
         <rect x="340" y="28" width="278" height="174" rx="10" className="example-card" />
-        <circle cx="419" cy="169" r="4" className="output-origin-dot" />
         <text x="355" y="49" className="illustration-label">{locale === 'vi' ? 'Bộ 1' : 'Set 1'}</text>
         <rect x="380" y="63" width="216" height="119" className="fabric-outline" />
-        <rect x="419" y="78" width="91" height="91" className="placement-box" />
-        <PieceShape piece={pieces[3]} x={439} y={91} w={99} h={67} fill="#7d8397" label="D1" rotation={-24} />
-        <path d="M550 126a37 37 0 0 0-5-45" className="rotation-arrow" />
-        <text x="559" y="79" className="illustration-label">30°</text>
-        <text x="420" y="192" className="illustration-muted">x, y</text>
-        <text x="423" y="75" className="illustration-muted">2R</text>
+        <PieceShape piece={pieces[3]} x={397} y={91} w={78} h={64} fill="#7d8397" label="D1" />
+        <circle cx="542" cy="122" r="24" fill="#9543a7" stroke="#fff" strokeWidth="2" />
+        <circle cx="542" cy="122" r="4" className="output-origin-dot" />
+        <text x="542" y="160" textAnchor="middle" className="illustration-label">C1 · center</text>
+        <text x="396" y="174" className="illustration-muted">vertices [x,y]</text>
       </>}
     </svg>
   );
