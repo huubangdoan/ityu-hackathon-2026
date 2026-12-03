@@ -122,7 +122,7 @@ export const I18N: Record<Locale, CopyBundle> = {
   vi: {
     brandTitle: 'IT HACKATHON 2026',
     brandSubtitle: 'HCMIU',
-    pageTitle: 'IT Hackathon 2026 · Sơ đồ cắt vải 2D',
+    pageTitle: 'IT Hackathon 2026',
     logoAlt: 'Logo iTyouth, Trường Đại học Quốc tế',
     inputTitle: 'JSON đầu vào',
     outputTitle: 'JSON đầu ra',
@@ -292,7 +292,7 @@ export const I18N: Record<Locale, CopyBundle> = {
   en: {
     brandTitle: 'IT HACKATHON 2026',
     brandSubtitle: 'HCMIU',
-    pageTitle: 'IT Hackathon 2026 · 2D Fabric Layout',
+    pageTitle: 'IT Hackathon 2026',
     logoAlt: 'iTyouth logo, International University',
     inputTitle: 'JSON input',
     outputTitle: 'JSON output',

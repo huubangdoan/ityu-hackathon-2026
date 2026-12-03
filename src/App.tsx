@@ -29,7 +29,6 @@ export function App() {
   const [sourcePresets, setSourcePresets] = useState<Record<string, GarmentPreset>>(() => ({
     [SAMPLES[0].name]: namespacePreset(parseJsonPreset(SAMPLES[0].json), SAMPLES[0].name),
   }));
-  const [sourceInputs, setSourceInputs] = useState<Record<string, string>>(() => ({ [SAMPLES[0].name]: SAMPLES[0].json }));
   const [inputError, setInputError] = useState<string | null>(null);
   const [locale, setLocale] = useState<Locale>('vi');
   const [items, setItems] = useState<PlacedItem[]>([]);
@@ -49,7 +48,7 @@ export function App() {
   const setIdCounterRef = useRef(1);
   const timersRef = useRef<number[]>([]);
   const layoutStartedAtRef = useRef<number | null>(null);
-  const lastJsonTargetRef = useRef('');
+  const lastOutputTargetRef = useRef('');
 
   const rememberItems = useCallback(() => {
     const past = historyRef.current.past;
@@ -177,14 +176,13 @@ export function App() {
     return set;
   }, [checkResult]);
 
-  const outputJson = JSON.stringify({ placements: items.map(item => ({ set_id: item.kit, piece_id: preset.pieces.find(piece => piece.id === item.piece)?.label ?? item.piece, rotation: item.rot, x: Math.round(item.x), y: Math.round(item.y) })) }, null, 2);
+  const outputJson = JSON.stringify({ placements: items.map(item => ({ set_id: item.kit, piece_id: placementDisplayLabel(preset, items, item), rotation: item.rot, x: Math.round(item.x), y: Math.round(item.y) })) }, null, 2);
 
   const applyJson = (source: string, sourceId = activeSourceId) => {
     setInputJson(source);
     try {
       const parsed = namespacePreset(parseJsonPreset(source, locale), sourceId);
       setSourcePresets(current => ({ ...current, [sourceId]: parsed }));
-      setSourceInputs(current => ({ ...current, [sourceId]: source }));
       setInputError(null);
       setSelectedUid(null); setSpaceMessage(null); setSubmittedStats(null);
     } catch (error) {
@@ -193,62 +191,21 @@ export function App() {
   };
 
   useEffect(() => {
-    if (!selectedUid) { lastJsonTargetRef.current = ''; return; }
+    if (!selectedUid) { lastOutputTargetRef.current = ''; return; }
     const selected = items.find(item => item.uid === selectedUid);
     if (!selected) return;
-    const sourceId = Object.entries(sourcePresets).find(([, source]) => source.pieces.some(piece => piece.id === selected.piece))?.[0];
-    const piece = preset.pieces.find(candidate => candidate.id === selected.piece);
-    if (!sourceId || !piece) return;
-    const sourceJson = sourceInputs[sourceId];
-    if (sourceId !== activeSourceId && sourceJson) {
-      lastJsonTargetRef.current = '';
-      setActiveSourceId(sourceId);
-      setSampleName(sourceId);
-      setInputJson(sourceJson);
-      return;
-    }
-    const targetKey = `${sourceId}:${selectedUid}`;
-    if (lastJsonTargetRef.current === targetKey) return;
-    lastJsonTargetRef.current = targetKey;
-    const activeJson = inputJson;
-    if (!activeJson) return;
-    const marker = `"id": ${JSON.stringify(piece.label)}`;
-    const start = activeJson.indexOf(marker);
-    if (start < 0) return;
-    let objectStart = activeJson.lastIndexOf('{', start);
-    let depth = 0;
-    let objectEnd = objectStart;
-    for (; objectEnd < activeJson.length; objectEnd++) {
-      if (activeJson[objectEnd] === '{') depth++;
-      else if (activeJson[objectEnd] === '}' && --depth === 0) break;
-    }
-    const textarea = inputTextareaRef.current;
-    if (!textarea) return;
-    const lineHeight = Number.parseFloat(getComputedStyle(textarea).lineHeight) || 22;
-    textarea.scrollTop = activeJson.slice(0, objectStart).split('\n').length * lineHeight;
-    textarea.setSelectionRange(objectStart, Math.min(objectEnd + 1, activeJson.length));
-    const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
-    if (isTouchDevice) {
-      if (document.activeElement === textarea) textarea.blur();
-    } else {
-      textarea.focus({ preventScroll: true });
-    }
-    const matchingOrdinal = items.slice(0, items.findIndex(item => item.uid === selectedUid) + 1)
-      .filter(item => preset.pieces.find(candidate => candidate.id === item.piece)?.label === piece.label).length - 1;
-    const outputMarker = `"piece_id": ${JSON.stringify(piece.label)}`;
-    let outputStart = -1;
-    let searchFrom = 0;
-    for (let i = 0; i <= matchingOrdinal; i++) {
-      outputStart = outputJson.indexOf(outputMarker, searchFrom);
-      if (outputStart < 0) break;
-      searchFrom = outputStart + outputMarker.length;
-    }
+    if (lastOutputTargetRef.current === selectedUid) return;
+    lastOutputTargetRef.current = selectedUid;
+    const outputMarker = `"set_id": ${JSON.stringify(selected.kit)},\n      "piece_id": ${JSON.stringify(placementDisplayLabel(preset, items, selected))}`;
+    const outputStart = outputJson.indexOf(outputMarker);
     const output = outputPreRef.current;
     if (output && outputStart >= 0) {
       const outputLineHeight = Number.parseFloat(getComputedStyle(output).lineHeight) || 22;
-      output.scrollTop = outputJson.slice(0, outputStart).split('\n').length * outputLineHeight;
+      const pieceIdOffset = outputStart + outputMarker.indexOf('"piece_id"');
+      const outputLine = outputJson.slice(0, pieceIdOffset).split('\n').length;
+      output.scrollTop = (outputLine - 0.5) * outputLineHeight - output.clientHeight / 2;
     }
-  }, [activeSourceId, inputJson, items, outputJson, preset.pieces, selectedUid, sourceInputs, sourcePresets]);
+  }, [items, outputJson, preset, selectedUid]);
 
   const resizeSheet = (dimension: 'L' | 'W', value: number) => {
     if (!Number.isFinite(value) || value < 1) return;
@@ -402,11 +359,6 @@ export function App() {
       <HeaderBar
         locale={locale}
         onSelectLocale={setLocale}
-        hasPlacements={items.length > 0}
-        onReset={handleReset}
-        onSubmit={submitLayout}
-        submitDisabled={Boolean(inputError)}
-        violations={friendlyErrors}
       />
 
       <main className="workspace-grid">
@@ -431,6 +383,11 @@ export function App() {
           selectedUid={selectedUid}
           errorIndices={errorIndices}
           isCutting={animationPhase === 'cutting'}
+          hasPlacements={items.length > 0}
+          submitDisabled={Boolean(inputError)}
+          violations={friendlyErrors}
+          onReset={handleReset}
+          onSubmit={submitLayout}
           onSelect={setSelectedUid}
           onMove={handleMove}
           onRotate={handleRotate}
@@ -476,6 +433,14 @@ function namespacePreset(preset: GarmentPreset, sourceId: string): GarmentPreset
       displayCode: alphabeticCode(index),
     })),
   };
+}
+
+function placementDisplayLabel(preset: GarmentPreset, items: readonly PlacedItem[], target: PlacedItem): string {
+  const piece = preset.pieces.find(candidate => candidate.id === target.piece);
+  if (!piece) return target.piece;
+  const ordinal = items.slice(0, items.findIndex(item => item.uid === target.uid) + 1)
+    .filter(item => item.kit === target.kit && item.piece === target.piece).length;
+  return piece.displayCode ? `${piece.displayCode}${ordinal}` : piece.label;
 }
 
 function alphabeticCode(index: number): string {

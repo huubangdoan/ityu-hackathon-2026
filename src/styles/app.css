@@ -57,13 +57,15 @@ code {
 /* Header */
 .header-bar {
   flex: 0 0 auto;
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 76px;
-  padding: 12px 20px;
+  min-height: 64px;
+  padding: 7px 20px;
+  padding-right: 112px;
   border-radius: 12px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
@@ -78,9 +80,9 @@ code {
 }
 
 .brand-mark {
-  width: 58px;
-  height: 58px;
-  flex: 0 0 58px;
+  width: 50px;
+  height: 50px;
+  flex: 0 0 50px;
   border-radius: 50%;
   overflow: hidden;
   background: var(--bg-sheet);
@@ -197,19 +199,16 @@ code {
   cursor: pointer;
 }
 
-.header-actions {
+.header-language {
+  position: absolute;
+  top: 50%;
+  right: 18px;
+  transform: translateY(-50%);
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 13px;
-  background: #fff;
+  gap: 4px;
 }
-.header-actions .btn { min-height:38px; padding:8px 16px; border-radius:10px; }
-.header-language { padding:4px; border-color:var(--border-subtle); background:#fff; }
-.header-language .segmented-btn { min-width:42px; padding:7px 11px; }
+.header-language .segmented-btn { min-width:38px; padding:6px 9px; }
 .header-violations-wrap { position:relative; }
 .header-violations { display:flex; align-items:center; gap:9px; padding:9px 14px; border:1px solid var(--border-subtle); border-radius:10px; background:#fff; color:var(--text-primary); font-family:inherit; font-size:.85rem; font-weight:700; cursor:pointer; box-shadow:0 2px 6px var(--shadow-soft); }
 .header-violations strong { display:grid; place-items:center; min-width:21px; height:21px; padding:0 5px; border-radius:999px; background:var(--bg-badge); color:var(--text-primary); font-size:.72rem; }
@@ -491,10 +490,9 @@ code {
 .canvas-toolbar {
   flex: 0 0 auto;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
   min-height: 28px;
 }
 
@@ -502,7 +500,10 @@ code {
   font-size: 0.75rem;
   color: var(--text-muted);
 }
-.canvas-view-controls { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-left:auto; }
+.canvas-toolbar-row { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.canvas-view-controls { display:flex; align-items:center; justify-content:flex-start; flex-wrap:wrap; gap:8px; }
+.canvas-toolbar-actions { display:flex; align-items:center; gap:8px; }
+.canvas-toolbar-actions .btn { min-height:38px; padding:8px 14px; border-radius:10px; white-space:nowrap; }
 .canvas-zoom-controls { display:flex; align-items:center; gap:5px; padding:3px 6px; border:1px solid var(--border-subtle); border-radius:8px; background:var(--bg-primary); color:var(--text-secondary); font-size:.72rem; }
 .canvas-zoom-controls button { width:24px; height:23px; border:0; border-radius:5px; background:var(--bg-panel-hover); color:var(--text-primary); font-size:1rem; line-height:1; cursor:pointer; }
 .canvas-zoom-controls button:hover { background:var(--accent-secondary); color:var(--text-primary); }
@@ -651,13 +652,15 @@ code {
 }
 
 .placed-piece.is-error .piece-body {
-  stroke: var(--border-error);
+  fill: #e57373;
+  fill-opacity: 1;
+  stroke: #b4232f;
   stroke-width: 3.5;
   stroke-dasharray: 5 3;
 }
 
 .placed-piece.is-error .piece-kerf-ring {
-  stroke: var(--border-error);
+  stroke: #b4232f;
   opacity: 0.9;
 }
 
@@ -1182,27 +1185,18 @@ code {
 
   .header-bar {
     min-height: 0;
-    padding: 10px;
-    gap: 10px;
+    padding: 6px 10px;
+    padding-right: 92px;
+    gap: 6px;
   }
 
   .header-brand { gap: 8px; }
-  .brand-mark { width: 44px; height: 44px; flex-basis: 44px; }
+  .brand-mark { width: 42px; height: 42px; flex-basis: 42px; }
   .brand-title { font-size: .9rem; }
   .brand-subtitle { font-size: .68rem; }
-
-  .header-actions {
-    width: 100%;
-    flex-wrap: nowrap;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 5px;
-  }
-
-  .header-actions > * { flex: 0 1 auto; min-width: 0; }
-  .header-actions .btn { min-height: 36px; padding: 7px 8px; font-size: .74rem; white-space: nowrap; }
+  .header-language { right: 10px; }
   .header-violations { gap: 5px; padding: 7px 8px; font-size: .74rem; }
-  .header-language .segmented-btn { min-width: 34px; padding: 6px 8px; }
+  .header-language .segmented-btn { min-width: 32px; padding: 5px 6px; font-size: .74rem; }
   .header-violations-popover { display: none; }
   .mobile-violations-frame {
     display: block;
@@ -1277,12 +1271,14 @@ code {
     justify-content: flex-start;
   }
   .canvas-hint { width: 100%; text-align: left; line-height: 1.4; }
+  .canvas-toolbar-row { align-items:flex-start; flex-wrap:wrap; }
   .canvas-view-controls {
-    width: 100%;
-    margin-left: 0;
-    justify-content: space-between;
+    width: auto;
+    justify-content: flex-start;
     gap: 6px;
   }
+  .canvas-toolbar-actions { flex-wrap:wrap; justify-content:flex-end; margin-left:auto; }
+  .canvas-toolbar-actions .btn { min-height:36px; padding:7px 8px; font-size:.74rem; }
   .canvas-zoom-controls { flex: 0 0 auto; justify-content: flex-start; gap: 3px; padding: 2px 4px; }
   .canvas-zoom-controls button { width: 21px; height: 21px; font-size: .9rem; }
   .canvas-zoom-controls input { flex: 0 1 58px; width: 58px; min-width: 44px; }
@@ -1303,13 +1299,14 @@ code {
 }
 
 @media (max-width: 380px) {
-  .header-actions { flex-wrap: nowrap; gap: 3px; }
-  .header-actions .btn { padding: 5px 5px; font-size: .65rem; }
   .header-violations { gap: 3px; padding: 5px; font-size: .65rem; }
   .header-violations strong { min-width: 18px; height: 18px; padding: 0 3px; }
-  .header-language { padding: 2px; }
-  .header-language .segmented-btn { min-width: 28px; padding: 5px 5px; font-size: .68rem; }
-  .canvas-view-controls { flex-direction: column; align-items: center; }
+  .header-language { right: 7px; gap: 1px; }
+  .header-language .segmented-btn { min-width: 27px; padding: 4px; font-size: .68rem; }
+  .canvas-view-controls { flex-direction: row; align-items: center; }
+  .canvas-toolbar-row { align-items:center; }
+  .canvas-toolbar-actions { gap:3px; }
+  .canvas-toolbar-actions .btn { padding:5px; font-size:.65rem; }
   .canvas-zoom-controls { width: auto; }
   .canvas-size-controls { justify-content: center; }
   .canvas-size-controls input { width: 58px; }

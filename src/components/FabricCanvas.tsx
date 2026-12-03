@@ -8,6 +8,7 @@ import {
   polygonToSvgPoints,
   snapValue,
   splitLabelLines,
+  type FriendlyError,
   type PlacedItem,
 } from '../utils/layoutState.ts';
 
@@ -20,6 +21,11 @@ interface FabricCanvasProps {
   selectedUid: string | null;
   errorIndices: ReadonlySet<number>;
   isCutting: boolean;
+  hasPlacements: boolean;
+  submitDisabled: boolean;
+  violations: FriendlyError[];
+  onReset: () => void;
+  onSubmit: () => void;
   onSelect: (uid: string | null) => void;
   onMove: (uid: string, x: number, y: number, phase?: 'start' | 'end') => void;
   onRotate: (uid: string, angle?: number, phase?: 'start' | 'end') => void;
@@ -62,6 +68,9 @@ interface PinchState {
   zoom: number;
 }
 
+const MIN_ZOOM = 0.001;
+const MAX_ZOOM = 10;
+
 export function FabricCanvas({
   preset,
   locale,
@@ -71,6 +80,11 @@ export function FabricCanvas({
   selectedUid,
   errorIndices,
   isCutting,
+  hasPlacements,
+  submitDisabled,
+  violations,
+  onReset,
+  onSubmit,
   onSelect,
   onMove,
   onRotate,
@@ -83,6 +97,7 @@ export function FabricCanvas({
   const [drag, setDrag] = useState<DragState | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [showViolations, setShowViolations] = useState(false);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [panDrag, setPanDrag] = useState<PanDragState | null>(null);
   const [rotateDrag, setRotateDrag] = useState<RotateDragState | null>(null);
@@ -96,8 +111,7 @@ export function FabricCanvas({
   const viewH = vbH / zoom;
   const viewX = preset.sheetL / 2 - viewW / 2 + pan.x;
   const viewY = preset.sheetW / 2 - viewH / 2 + pan.y;
-  const zoomSliderMax = Math.max(100, zoom * 1.5);
-  const zoomSliderValue = Math.round(1000 * Math.log(zoom / .001) / Math.log(zoomSliderMax / .001));
+  const zoomSliderValue = Math.round(1000 * Math.log(zoom / MIN_ZOOM) / Math.log(MAX_ZOOM / MIN_ZOOM));
 
   const clientToSvg = (clientX: number, clientY: number): { x: number; y: number } => {
     const svg = svgRef.current;
@@ -177,7 +191,7 @@ export function FabricCanvas({
         const distance = Math.hypot(second.x - first.x, second.y - first.y);
         const start = pinchStart.current;
         if (start.distance > 0) {
-          setZoom(Math.max(.001, start.zoom * distance / start.distance));
+          setZoom(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, start.zoom * distance / start.distance)));
         }
         return;
       }
@@ -280,19 +294,34 @@ export function FabricCanvas({
     <section className="panel canvas-panel">
       <div className="canvas-toolbar">
         <div className="canvas-hint">{copy.canvasHint}</div>
-        <div className="canvas-view-controls">
-          <div className="canvas-zoom-controls" aria-label={copy.zoomGroupLabel}>
-            <button type="button" aria-label={copy.centerSheet} title={copy.centerSheet} onClick={() => setPan({ x: 0, y: 0 })}>⌖</button>
-            <button type="button" aria-label={copy.zoomOut} onClick={() => setZoom(value => Math.max(.001, value / 1.25))}>−</button>
-            <input aria-label={copy.zoomValue} type="range" min="0" max="1000" step="1" value={zoomSliderValue} onChange={e => setZoom(.001 * (zoomSliderMax / .001) ** (Number(e.target.value) / 1000))} />
-            <button type="button" aria-label={copy.zoomIn} onClick={() => setZoom(value => value * 1.25)}>＋</button>
-            <span>{Math.round(zoom * 100).toLocaleString()}%</span>
+        <div className="canvas-toolbar-row">
+          <div className="canvas-view-controls">
+            <div className="canvas-zoom-controls" aria-label={copy.zoomGroupLabel}>
+              <button type="button" aria-label={copy.centerSheet} title={copy.centerSheet} onClick={() => setPan({ x: 0, y: 0 })}>⌖</button>
+              <button type="button" aria-label={copy.zoomOut} onClick={() => setZoom(value => Math.max(MIN_ZOOM, value / 1.25))}>−</button>
+              <input aria-label={copy.zoomValue} type="range" min="0" max="1000" step="1" value={zoomSliderValue} onChange={e => setZoom(MIN_ZOOM * (MAX_ZOOM / MIN_ZOOM) ** (Number(e.target.value) / 1000))} />
+              <button type="button" aria-label={copy.zoomIn} onClick={() => setZoom(value => Math.min(MAX_ZOOM, value * 1.25))}>＋</button>
+              <span>{Math.round(zoom * 100).toLocaleString()}%</span>
+            </div>
+            <div className="canvas-size-controls" aria-label={copy.sheetSizeAria}>
+              <label>L <input aria-label={copy.sheetLengthInputAria} type="number" min="1" value={preset.sheetL} onChange={(e) => onResizeSheet('L', Number(e.target.value))} /></label>
+              <span>×</span>
+              <label>W <input aria-label={copy.sheetWidthInputAria} type="number" min="1" value={preset.sheetW} onChange={(e) => onResizeSheet('W', Number(e.target.value))} /></label>
+              <span>mm</span>
+            </div>
           </div>
-          <div className="canvas-size-controls" aria-label={copy.sheetSizeAria}>
-            <label>L <input aria-label={copy.sheetLengthInputAria} type="number" min="1" value={preset.sheetL} onChange={(e) => onResizeSheet('L', Number(e.target.value))} /></label>
-            <span>×</span>
-            <label>W <input aria-label={copy.sheetWidthInputAria} type="number" min="1" value={preset.sheetW} onChange={(e) => onResizeSheet('W', Number(e.target.value))} /></label>
-            <span>mm</span>
+          <div className="canvas-toolbar-actions">
+            <div className="header-violations-wrap">
+              <button type="button" className={`header-violations ${violations.length ? 'has-violations' : 'is-clear'}`} aria-expanded={showViolations} onClick={() => setShowViolations(open => !open)}>
+                <span>{copy.tabs.errors}</span><strong>{violations.length}</strong>
+              </button>
+              {showViolations && <div className="header-violations-popover">
+                <div className="violations-heading"><h3>{copy.errorsTitle}</h3><span>{violations.length}</span></div>
+                {violations.length === 0 ? <p className="violations-ok">{hasPlacements ? copy.errorsEmptyValid : copy.errorsEmptyNone}</p> : <ul>{violations.slice(0, 6).map((error, index) => <li key={`${error.title}-${index}`}><strong>{error.title}</strong><span>{error.detail}</span></li>)}</ul>}
+              </div>}
+            </div>
+            <button type="button" className="btn btn-primary" disabled={submitDisabled} onClick={onSubmit}>{copy.submitBtn}</button>
+            <button type="button" className="btn btn-ghost" disabled={!hasPlacements} onClick={onReset}>{copy.resetAll}</button>
           </div>
         </div>
         {selectedItem && (
@@ -329,7 +358,7 @@ export function FabricCanvas({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          onWheel={(event) => { setZoom(value => Math.max(.001, value * (event.deltaY < 0 ? 1.1 : .9))); }}
+          onWheel={(event) => { setZoom(value => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value * (event.deltaY < 0 ? 1.1 : .9)))); }}
         >
           <rect
             x={0}
