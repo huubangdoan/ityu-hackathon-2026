@@ -1,10 +1,10 @@
 import {
-  allIntegers,
   area,
   boundingBox,
+  distancePointToPolygon,
   isSimple,
   minDistSqAtLeast,
-  transform,
+  transformPlacement,
   type BBox,
   type Polygon,
   type Rotation,
@@ -14,6 +14,7 @@ export interface PieceDef {
   id: string;
   count: number;
   polygon: Polygon;
+  circleRadius?: number;
 }
 
 export interface Problem {
@@ -61,22 +62,24 @@ export interface CheckResult {
 }
 
 function isValidRotation(rot: number): rot is Rotation {
-  return Number.isFinite(rot);
+  return Number.isFinite(rot) && rot >= 0 && rot < 360;
 }
 
 interface PlacedGeometry {
   idx: number;
   poly: Polygon;
   bbox: BBox;
+  circleCenter?: [number, number];
+  circleRadius?: number;
 }
 
 /**
  * Pure checker verifying all garment cutting layout constraints:
  * 1. Sheet dimensions L, W, and gap g are valid integers.
- * 2. Piece definitions have integer coordinates, positive integer counts, and simple polygons.
- * 3. Each placement references a known piece, valid rotation (0/90/180/270), integer (x, y, kit),
+ * 2. Piece definitions have finite coordinates, positive integer counts, and simple polygons.
+ * 3. Each placement references a known piece, rotation in [0,360), finite (x,y), integer kit,
  *    and stays inside [0, L] x [0, W].
- * 4. Every pair of placements has exact Euclidean distance >= g.
+ * 4. Every pair of placements has Euclidean distance >= g - 1e-6.
  * 5. Every kit present has the exact required count of every piece type.
  */
 export function check(problem: Problem, solution: Solution): CheckResult {
@@ -123,19 +126,21 @@ export function check(problem: Problem, solution: Solution): CheckResult {
       pieceMap.set(def.id, def);
     }
 
-    const pieceArea = area(def.polygon);
+    const pieceArea = def.circleRadius === undefined
+      ? area(def.polygon)
+      : Math.PI * def.circleRadius * def.circleRadius;
     if (Number.isInteger(def.count) && def.count > 0) {
       A += def.count * pieceArea;
     }
 
     const affected = placementsByPiece.get(def.id) ?? [];
-    const hasIntVerts = allIntegers(def.polygon);
+    const hasValidShape = def.circleRadius === undefined || (Number.isFinite(def.circleRadius) && def.circleRadius > 0);
     const hasValidCount = Number.isInteger(def.count) && def.count > 0;
 
-    if (!hasIntVerts || !hasValidCount) {
+    if (!hasValidShape || !hasValidCount) {
       errors.push({
         code: 'NON_INTEGER',
-        message: `Định nghĩa mảnh "${def.id}" có toạ độ hoặc số lượng không phải số nguyên hợp lệ.`,
+        message: `Định nghĩa mảnh "${def.id}" có hình dạng hoặc số lượng không hợp lệ.`,
         placements: affected,
       });
       continue;
@@ -153,7 +158,7 @@ export function check(problem: Problem, solution: Solution): CheckResult {
     validSimplePiece.add(def.id);
   }
 
-  // Per-placement checks: piece ref, rotation, integer coords, sheet containment
+  // Per-placement checks: piece ref, rotation, finite coordinates, sheet containment
   const transformed: PlacedGeometry[] = [];
 
   for (let i = 0; i < solution.placements.length; i++) {
@@ -178,28 +183,31 @@ export function check(problem: Problem, solution: Solution): CheckResult {
       });
     }
 
-    const intsValid =
-      Number.isInteger(pl.x) &&
-      Number.isInteger(pl.y) &&
-      Number.isInteger(pl.kit);
-    if (!intsValid) {
+    const placementValid = Number.isFinite(pl.x) && Number.isFinite(pl.y) && Number.isInteger(pl.kit) && pl.kit >= 0;
+    if (!placementValid) {
       errors.push({
         code: 'NON_INTEGER',
-        message: `Placement #${i} (${pl.piece}) có toạ độ hoặc chỉ số bộ không phải số nguyên (x=${pl.x}, y=${pl.y}, kit=${pl.kit}).`,
+        message: `Placement #${i} (${pl.piece}) có tọa độ hoặc chỉ số bộ không hợp lệ (x=${pl.x}, y=${pl.y}, kit=${pl.kit}).`,
         placements: [i],
       });
     }
 
-    if (!isValidRotation(pl.rot) || !intsValid || !validSimplePiece.has(pl.piece)) {
+    if (!isValidRotation(pl.rot) || !placementValid || !validSimplePiece.has(pl.piece)) {
       continue;
     }
 
-    const poly = transform(def.polygon, pl.rot, pl.x, pl.y);
+    const poly = transformPlacement(def.polygon, pl.rot, pl.x, pl.y);
     const bbox = boundingBox(poly);
+    const circleCenter = def.circleRadius === undefined
+      ? undefined
+      : [pl.x + def.circleRadius, pl.y + def.circleRadius] as [number, number];
+    const pieceBounds = circleCenter && def.circleRadius !== undefined
+      ? { minX: circleCenter[0] - def.circleRadius, minY: circleCenter[1] - def.circleRadius, maxX: circleCenter[0] + def.circleRadius, maxY: circleCenter[1] + def.circleRadius }
+      : bbox;
 
     if (
       validSheet &&
-      (bbox.minX < 0 || bbox.minY < 0 || bbox.maxX > L || bbox.maxY > W)
+      (pieceBounds.minX < -1e-6 || pieceBounds.minY < -1e-6 || pieceBounds.maxX > L + 1e-6 || pieceBounds.maxY > W + 1e-6)
     ) {
       errors.push({
         code: 'OUT_OF_SHEET',
@@ -208,21 +216,22 @@ export function check(problem: Problem, solution: Solution): CheckResult {
       });
     }
 
-    transformed.push({ idx: i, poly, bbox });
+    transformed.push({ idx: i, poly, bbox: pieceBounds, circleCenter, circleRadius: def.circleRadius });
   }
 
-  // Pairwise gap check (AABB pre-filter expanded by g, then exact BigInt rational check)
+  // Pairwise gap check with the official 1e-6 mm tolerance.
   if (Number.isInteger(g) && g >= 0) {
     for (let i = 0; i < transformed.length; i++) {
       const a = transformed[i];
       for (let j = i + 1; j < transformed.length; j++) {
         const b = transformed[j];
+        const requiredGap = Math.max(0, g - 1e-6);
         const separated =
           g > 0
-            ? a.bbox.maxX + g <= b.bbox.minX ||
-              b.bbox.maxX + g <= a.bbox.minX ||
-              a.bbox.maxY + g <= b.bbox.minY ||
-              b.bbox.maxY + g <= a.bbox.minY
+            ? a.bbox.maxX + requiredGap <= b.bbox.minX ||
+              b.bbox.maxX + requiredGap <= a.bbox.minX ||
+              a.bbox.maxY + requiredGap <= b.bbox.minY ||
+              b.bbox.maxY + requiredGap <= a.bbox.minY
             : a.bbox.maxX < b.bbox.minX ||
               b.bbox.maxX < a.bbox.minX ||
               a.bbox.maxY < b.bbox.minY ||
@@ -230,7 +239,14 @@ export function check(problem: Problem, solution: Solution): CheckResult {
 
         if (separated) continue;
 
-        if (!minDistSqAtLeast(a.poly, b.poly, g)) {
+        const gapValid = a.circleCenter && b.circleCenter
+          ? Math.hypot(a.circleCenter[0] - b.circleCenter[0], a.circleCenter[1] - b.circleCenter[1]) + 1e-10 >= (a.circleRadius ?? 0) + (b.circleRadius ?? 0) + requiredGap
+          : a.circleCenter
+            ? distancePointToPolygon(a.circleCenter, b.poly) + 1e-10 >= (a.circleRadius ?? 0) + requiredGap
+            : b.circleCenter
+              ? distancePointToPolygon(b.circleCenter, a.poly) + 1e-10 >= (b.circleRadius ?? 0) + requiredGap
+              : minDistSqAtLeast(a.poly, b.poly, g, 1e-6);
+        if (!gapValid) {
           const pa = solution.placements[a.idx];
           const pb = solution.placements[b.idx];
           errors.push({

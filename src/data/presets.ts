@@ -386,6 +386,7 @@ export function presetToProblem(preset: GarmentPreset): Problem {
       id: p.id,
       count: p.count,
       polygon: p.polygon,
+      circleRadius: p.circleRadius,
     })),
   };
 }

@@ -19,7 +19,11 @@ export interface CopyBundle {
   inputInvalidRadius: (id: string) => string;
   inputInvalidVertices: (id: string) => string;
   addSet: string;
+  pieceLimitReached: (limit: number) => string;
   downloadBtn: string;
+  importOutputBtn: string;
+  outputImportInvalid: string;
+  outputImportUnknownPiece: (id: string) => string;
   submitBtn: string;
   closeBtn: string;
   resultsEyebrow: string;
@@ -136,8 +140,12 @@ export const I18N: Record<Locale, CopyBundle> = {
     inputInvalidRadius: (id) => `Bán kính của mảnh ${id} không hợp lệ.`,
     inputInvalidVertices: (id) => `Mảnh ${id} cần ít nhất 3 đỉnh.`,
     addSet: '＋ Thêm cả bộ',
+    pieceLimitReached: (limit) => `Đã đạt giới hạn ${limit} mảnh để giữ giao diện mượt. Hãy xóa bớt mảnh trước khi thêm tiếp.`,
     downloadBtn: 'Tải tệp',
-    submitBtn: 'Gửi bố trí',
+    importOutputBtn: 'Nạp bố trí',
+    outputImportInvalid: 'Tệp bố trí không hợp lệ.',
+    outputImportUnknownPiece: (id) => `Không tìm thấy mảnh "${id}" trong JSON đầu vào đang mở.`,
+    submitBtn: 'Nộp',
     closeBtn: 'Đóng',
     resultsEyebrow: 'TỔNG KẾT CẮT VẢI',
     resultsTitle: 'Kết quả xếp vải',
@@ -279,9 +287,9 @@ export const I18N: Record<Locale, CopyBundle> = {
     errInsufficientFabricTitle: 'Thiếu vải để cắt',
     errInsufficientFabricDetail: 'Mảnh đặt lên vùng đã cắt; không thể cắt thêm bộ này.',
     errBadRotTitle: 'Góc xoay không hợp lệ',
-    errBadRotDetail: 'Góc xoay phải là một số hữu hạn.',
+    errBadRotDetail: 'Góc xoay phải từ 0° đến dưới 360°.',
     errNonIntTitle: 'Tọa độ chưa nguyên',
-    errNonIntDetail: 'Vị trí các mảnh phải là số nguyên (mm).',
+    errNonIntDetail: 'Tọa độ phải hữu hạn và set_id phải là số nguyên không âm.',
     errUnknownPieceTitle: 'Không tìm thấy mảnh',
     errUnknownPieceDetail: 'Bố trí tham chiếu đến loại mảnh không có trong JSON đầu vào.',
     errInvalidPolygonTitle: 'Đa giác không hợp lệ',
@@ -306,7 +314,11 @@ export const I18N: Record<Locale, CopyBundle> = {
     inputInvalidRadius: (id) => `The radius for piece ${id} is invalid.`,
     inputInvalidVertices: (id) => `Piece ${id} needs at least 3 vertices.`,
     addSet: '＋ Add full set',
+    pieceLimitReached: (limit) => `The ${limit}-piece limit has been reached to keep the app responsive. Remove pieces before adding more.`,
     downloadBtn: 'Download',
+    importOutputBtn: 'Import layout',
+    outputImportInvalid: 'Invalid layout file.',
+    outputImportUnknownPiece: (id) => `Piece "${id}" is not in the currently loaded input JSON.`,
     submitBtn: 'Submit layout',
     closeBtn: 'Close',
     resultsEyebrow: 'CUTTING SUMMARY',
@@ -449,9 +461,9 @@ export const I18N: Record<Locale, CopyBundle> = {
     errInsufficientFabricTitle: 'Not enough fabric',
     errInsufficientFabricDetail: 'A piece overlaps an already cut area, so this set cannot be cut.',
     errBadRotTitle: 'Invalid Rotation',
-    errBadRotDetail: 'The rotation angle must be a finite number.',
+    errBadRotDetail: 'The rotation angle must be at least 0° and below 360°.',
     errNonIntTitle: 'Non-Integer Coordinates',
-    errNonIntDetail: 'Piece coordinates must be integers (mm).',
+    errNonIntDetail: 'Coordinates must be finite and set_id must be a non-negative integer.',
     errUnknownPieceTitle: 'Piece not found',
     errUnknownPieceDetail: 'The layout refers to a piece that is missing from the input JSON.',
     errInvalidPolygonTitle: 'Invalid polygon',

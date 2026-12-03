@@ -10,6 +10,7 @@ import {
   polygonsOverlap,
   rotate,
   transform,
+  transformPlacement,
   type Polygon,
 } from '../src/geometry.ts';
 
@@ -77,6 +78,19 @@ describe('geometry', () => {
     ]);
   });
 
+  it('places and rotates a piece around its centroid in a fixed 2R box', () => {
+    const rect: Polygon = [[20, 10], [80, 10], [80, 90], [20, 90]];
+    expect(transformPlacement(rect, 0, 100, 0)).toEqual([
+      [120, 10], [180, 10], [180, 90], [120, 90],
+    ]);
+    const rotated = transformPlacement(rect, 90, 100, 0);
+    const expected: Polygon = [[190, 20], [190, 80], [110, 80], [110, 20]];
+    rotated.forEach(([x, y], index) => {
+      expect(x).toBeCloseTo(expected[index][0], 8);
+      expect(y).toBeCloseTo(expected[index][1], 8);
+    });
+  });
+
   it('checks exact gap g=1 between squares: distance 1 passes, distance 0 fails', () => {
     const a: Polygon = [
       [0, 0],
@@ -119,7 +133,7 @@ describe('geometry', () => {
       [-10, 11],
       [0, 11],
     ];
-    expect(minDistSqAtLeast(polyA, polyBJustUnder1, 1)).toBe(false);
+    expect(minDistSqAtLeast(polyA, polyBJustUnder1, 1.000002)).toBe(false);
 
     // Classic 3-4-5 diagonal gap:
     // Segment (0,0)->(30,40), point at (15 + 1, 20) has perpendicular dist = 4/5 = 0.8 < 1

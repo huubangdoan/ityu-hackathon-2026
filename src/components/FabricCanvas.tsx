@@ -1,8 +1,10 @@
 import { Fragment, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { LazyMotion, domAnimation, useReducedMotion } from 'motion/react';
 import { SHEET_CONFIG, UI_CONFIG } from '../config/constants.ts';
 import { I18N, type Locale } from '../config/i18n.ts';
 import type { GarmentPreset } from '../data/presets.ts';
-import { boundingBox, transform, type Rotation } from '../geometry.ts';
+import { AnimatedFabricPiece } from './AnimatedFabricPiece.tsx';
+import { boundingBox, transformPlacement, type Rotation } from '../geometry.ts';
 import {
   polygonCentroid,
   polygonToSvgPoints,
@@ -16,6 +18,7 @@ interface FabricCanvasProps {
   preset: GarmentPreset;
   locale: Locale;
   items: readonly PlacedItem[];
+  animatedPieceUids: ReadonlySet<string>;
   cutItems: readonly PlacedItem[];
   spaceMessage: string | null;
   selectedUid: string | null;
@@ -75,6 +78,7 @@ export function FabricCanvas({
   preset,
   locale,
   items,
+  animatedPieceUids,
   cutItems,
   spaceMessage,
   selectedUid,
@@ -93,6 +97,7 @@ export function FabricCanvas({
   onResizeSheet,
 }: FabricCanvasProps) {
   const copy = I18N[locale];
+  const reduceMotion = useReducedMotion() ?? false;
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -153,11 +158,12 @@ export function FabricCanvas({
     countsBySetAndPiece.set(key, ordinal);
     pieceInstanceNumbers.set(item.uid, ordinal);
   }
+  const enterOrderByUid = new Map([...animatedPieceUids].map((uid, index) => [uid, index]));
 
   const isPieceCenterOutsideSheet = (item: PlacedItem, x: number, y: number): boolean => {
     const def = pieceMap.get(item.piece);
     if (!def) return false;
-    const poly = transform(def.polygon, item.rot as Rotation, x, y);
+    const poly = transformPlacement(def.polygon, item.rot as Rotation, x, y);
     const bbox = boundingBox(poly);
     const cx = (bbox.minX + bbox.maxX) / 2;
     const cy = (bbox.minY + bbox.maxY) / 2;
@@ -219,7 +225,7 @@ export function FabricCanvas({
       let delta = angle - rotateDrag.lastAngle;
       if (delta > 180) delta -= 360;
       if (delta < -180) delta += 360;
-      if (Math.abs(delta) > 0.05) onRotate(rotateDrag.uid, -delta);
+      if (Math.abs(delta) > 0.05) onRotate(rotateDrag.uid, delta);
       setRotateDrag(current => current ? { ...current, lastAngle: angle } : null);
       return;
     }
@@ -228,7 +234,7 @@ export function FabricCanvas({
     if (!item) return;
     const pt = clientToSvg(e.clientX, e.clientY);
     const nextX = snapValue(drag.origX + (pt.x - drag.startSvgX), 1);
-    const nextY = snapValue(drag.origY + (pt.y - drag.startSvgY), 1);
+    const nextY = snapValue(drag.origY - (pt.y - drag.startSvgY), 1);
     const outsideSheet = isPieceCenterOutsideSheet(item, nextX, nextY);
     setDrag((prev) => (prev ? { ...prev, outsideSheet } : null));
     onMove(drag.uid, nextX, nextY);
@@ -343,6 +349,7 @@ export function FabricCanvas({
       </div>
 
       <div className={`canvas-stage ${isDragOver ? 'is-drag-over' : ''}`}>
+        <LazyMotion features={domAnimation}>
         <svg
           ref={svgRef}
           viewBox={`${viewX} ${viewY} ${viewW} ${viewH}`}
@@ -392,7 +399,8 @@ export function FabricCanvas({
           {cutItems.map((item) => {
             const def = pieceMap.get(item.piece);
             if (!def) return null;
-            const polygon = transform(def.polygon, item.rot as Rotation, item.x, item.y);
+            const polygon = transformPlacement(def.polygon, item.rot as Rotation, item.x, item.y)
+              .map(([x, y]) => [x, preset.sheetW - y] as [number, number]);
             return (
               <polygon
                 key={`cut-${item.uid}`}
@@ -406,7 +414,8 @@ export function FabricCanvas({
             {items.map((item, idx) => {
             const def = pieceMap.get(item.piece);
             if (!def) return null;
-            const worldPoly = transform(def.polygon, item.rot as Rotation, item.x, item.y);
+            const modelPoly = transformPlacement(def.polygon, item.rot as Rotation, item.x, item.y);
+            const worldPoly = modelPoly.map(([x, y]) => [x, preset.sheetW - y] as [number, number]);
             const pts = polygonToSvgPoints(worldPoly);
             const [cx, cy] = polygonCentroid(worldPoly);
             const isSelected = item.uid === selectedUid;
@@ -428,12 +437,17 @@ export function FabricCanvas({
 
             return (
               <Fragment key={item.uid}>
-              <g
+              <AnimatedFabricPiece
                 className={`placed-piece ${isSelected ? 'is-selected' : ''} ${
                   hasError ? 'is-error' : ''
                 } ${isDraggingThis ? 'is-dragging' : ''} ${
                   isPendingDelete ? 'is-pending-delete' : ''
                 }`}
+                isDragging={Boolean(isDraggingThis)}
+                isPendingDelete={Boolean(isPendingDelete)}
+                isEntering={enterOrderByUid.has(item.uid)}
+                enterOrder={enterOrderByUid.get(item.uid) ?? 0}
+                reduceMotion={reduceMotion}
                 onPointerDown={(e) => handlePiecePointerDown(e, item)}
               >
                 <polygon
@@ -472,7 +486,7 @@ export function FabricCanvas({
                     </tspan>
                   ))}
                 </text>
-              </g>
+              </AnimatedFabricPiece>
               {isSelected && <g
                 key={`rotate-${item.uid}`}
                 className="piece-rotate-handle"
@@ -494,6 +508,7 @@ export function FabricCanvas({
             );
           })}
         </svg>
+        </LazyMotion>
 
         {drag?.outsideSheet && (
           <div className="delete-drop-badge" role="status">

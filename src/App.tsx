@@ -3,7 +3,8 @@ import { check } from './checker.ts';
 import { FabricCanvas } from './components/FabricCanvas.tsx';
 import { type AnimationPhase } from './components/GarmentAssembly.tsx';
 import { HeaderBar } from './components/HeaderBar.tsx';
-import { KEYBOARD_SHORTCUTS } from './config/constants.ts';
+import { RulesSlideshow } from './components/RulesSlideshow.tsx';
+import { KEYBOARD_SHORTCUTS, UI_CONFIG } from './config/constants.ts';
 import { I18N, type Locale } from './config/i18n.ts';
 import {
   GARMENT_PRESETS,
@@ -11,18 +12,18 @@ import {
   type GarmentPreset,
 } from './data/presets.ts';
 import { INPUT_SAMPLES } from './data/samples.ts';
-import { area, minDistSqAtLeast, rotate, transform, type Rotation } from './geometry.ts';
+import { area, minDistSqAtLeast, transformPlacement, type Rotation } from './geometry.ts';
 import {
   createPlacedItem,
   findAvailablePlacement,
   formatFriendlyError,
-  polygonCentroid,
   type PlacedItem,
 } from './utils/layoutState.ts';
 
 export function App() {
   const [inputJson, setInputJson] = useState(SAMPLES[0].json);
   const inputTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const outputFileRef = useRef<HTMLInputElement | null>(null);
   const outputPreRef = useRef<HTMLPreElement | null>(null);
   const [sampleName, setSampleName] = useState(SAMPLES[0].name);
   const [activeSourceId, setActiveSourceId] = useState(SAMPLES[0].name);
@@ -31,9 +32,15 @@ export function App() {
   }));
   const [inputError, setInputError] = useState<string | null>(null);
   const [locale, setLocale] = useState<Locale>('vi');
+  const [isRulesOpen, setIsRulesOpen] = useState(() => {
+    try { return localStorage.getItem('hackathon-rules-seen-v2') !== '1'; }
+    catch { return true; }
+  });
   const [items, setItems] = useState<PlacedItem[]>([]);
+  const [animatedPieceUids, setAnimatedPieceUids] = useState<ReadonlySet<string>>(() => new Set());
   const [cutItems] = useState<PlacedItem[]>([]);
   const [spaceMessage, setSpaceMessage] = useState<string | null>(null);
+  const [outputImportError, setOutputImportError] = useState<string | null>(null);
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [animationPhase, setAnimationPhase] = useState<AnimationPhase>('idle');
   const [submittedStats, setSubmittedStats] = useState<null | { sets: number; pieces: number; wastePercent: number; wasteArea: number; fabricArea: number; elapsedSeconds: number; valid: boolean }>(null);
@@ -49,6 +56,11 @@ export function App() {
   const timersRef = useRef<number[]>([]);
   const layoutStartedAtRef = useRef<number | null>(null);
   const lastOutputTargetRef = useRef('');
+
+  const closeRules = useCallback(() => {
+    try { localStorage.setItem('hackathon-rules-seen-v2', '1'); } catch {}
+    setIsRulesOpen(false);
+  }, []);
 
   const rememberItems = useCallback(() => {
     const past = historyRef.current.past;
@@ -110,12 +122,12 @@ export function App() {
     items.forEach((item, index) => {
       const piece = preset.pieces.find((candidate) => candidate.id === item.piece);
       if (!piece) return;
-      const polygon = transform(piece.polygon, item.rot as Rotation, item.x, item.y);
+      const polygon = transformPlacement(piece.polygon, item.rot as Rotation, item.x, item.y);
       if (cutItems.some((cutItem) => {
         const cutPiece = preset.pieces.find((candidate) => candidate.id === cutItem.piece);
         return cutPiece && !minDistSqAtLeast(
           polygon,
-          transform(cutPiece.polygon, cutItem.rot as Rotation, cutItem.x, cutItem.y),
+          transformPlacement(cutPiece.polygon, cutItem.rot as Rotation, cutItem.x, cutItem.y),
           preset.gapMm,
         );
       })) indices.add(index);
@@ -145,15 +157,16 @@ export function App() {
       }
     }
     const sheetArea = preset.sheetL * preset.sheetW;
-    const invalidIndices = new Set(errors.flatMap((error) => error.placements));
     const cutArea = cutItems.reduce((sum, item) => {
       const piece = preset.pieces.find((candidate) => candidate.id === item.piece);
-      return sum + (piece ? area(piece.polygon) : 0);
+      return sum + (piece ? (piece.circleRadius === undefined ? area(piece.polygon) : Math.PI * piece.circleRadius ** 2) : 0);
     }, 0);
-    const currentArea = items.reduce((sum, item, index) => {
-      if (invalidIndices.has(index)) return sum;
+    if (errors.length > 0) {
+      return { ...layoutCheckResult, valid: false, n: 0, WA: sheetArea, util: 0, errors };
+    }
+    const currentArea = items.reduce((sum, item) => {
       const piece = preset.pieces.find((candidate) => candidate.id === item.piece);
-      return sum + (piece ? area(piece.polygon) : 0);
+      return sum + (piece ? (piece.circleRadius === undefined ? area(piece.polygon) : Math.PI * piece.circleRadius ** 2) : 0);
     }, 0);
     const usedArea = cutArea + currentArea;
     return {
@@ -176,7 +189,7 @@ export function App() {
     return set;
   }, [checkResult]);
 
-  const outputJson = JSON.stringify({ placements: items.map(item => ({ set_id: item.kit, piece_id: placementDisplayLabel(preset, items, item), rotation: item.rot, x: Math.round(item.x), y: Math.round(item.y) })) }, null, 2);
+  const outputJson = JSON.stringify({ placements: items.map(item => ({ set_id: item.kit, piece_id: placementDisplayLabel(preset, items, item), rotation: item.rot, x: item.x, y: item.y })) }, null, 2);
 
   const applyJson = (source: string, sourceId = activeSourceId) => {
     setInputJson(source);
@@ -187,6 +200,53 @@ export function App() {
       setSelectedUid(null); setSpaceMessage(null); setSubmittedStats(null);
     } catch (error) {
       setInputError(error instanceof SyntaxError ? I18N[locale].inputJsonError : error instanceof Error ? error.message : I18N[locale].inputJsonError);
+    }
+  };
+
+  const importOutputJson = async (file: File) => {
+    const copy = I18N[locale];
+    try {
+      let data: unknown;
+      try { data = JSON.parse(await file.text()); }
+      catch { throw new Error(copy.outputImportInvalid); }
+      if (!data || typeof data !== 'object' || !Array.isArray((data as { placements?: unknown }).placements)) {
+        throw new Error(copy.outputImportInvalid);
+      }
+      const importedPlacements = (data as { placements: unknown[] }).placements;
+      if (importedPlacements.length > UI_CONFIG.MAX_PLACED_PIECES) {
+        throw new Error(copy.pieceLimitReached(UI_CONFIG.MAX_PLACED_PIECES));
+      }
+      const imported = importedPlacements.map((value, index): PlacedItem => {
+        if (!value || typeof value !== 'object') throw new Error(copy.outputImportInvalid);
+        const placement = value as Record<string, unknown>;
+        const piece = resolveOutputPiece(preset, placement.piece_ref, placement.piece_id);
+        if (!piece) throw new Error(copy.outputImportUnknownPiece(String(placement.piece_id ?? '')));
+        if (!Number.isInteger(placement.set_id) || (placement.set_id as number) < 0 ||
+          !Number.isFinite(placement.rotation) || !Number.isFinite(placement.x) || !Number.isFinite(placement.y)) {
+          throw new Error(copy.outputImportInvalid);
+        }
+        return {
+          uid: `piece-${uidCounterRef.current++}-${index}`,
+          piece: piece.id,
+          kit: placement.set_id as number,
+          rot: placement.rotation as number,
+          x: placement.x as number,
+          y: placement.y as number,
+        };
+      });
+
+      rememberItems();
+      setItems(imported);
+      setSelectedUid(imported.at(-1)?.uid ?? null);
+      setIdCounterRef.current = Math.max(1, ...imported.map(item => item.kit + 1));
+      layoutStartedAtRef.current = imported.length ? performance.now() : null;
+      setOutputImportError(null);
+      setSpaceMessage(null);
+      setSubmittedStats(null);
+      setAnimationPhase('idle');
+      setIsResultsOpen(false);
+    } catch (error) {
+      setOutputImportError(error instanceof Error ? error.message : copy.outputImportInvalid);
     }
   };
 
@@ -214,16 +274,46 @@ export function App() {
     catch { setSourcePresets(current => ({ ...current, [activeSourceId]: { ...current[activeSourceId], sheetL: dimension === 'L' ? value : current[activeSourceId].sheetL, sheetW: dimension === 'W' ? value : current[activeSourceId].sheetW } })); }
   };
   const handleAddSet = () => {
-    let occupied = [...cutItems, ...items];
-    const additions: PlacedItem[] = [];
+    const currentItems = itemsRef.current;
     const activePieces = sourcePresets[activeSourceId]?.pieces ?? [];
-    const setId = setIdCounterRef.current++;
-    for (const piece of activePieces) for (let n=0;n<piece.count;n++) {
-      const uid=`piece-${uidCounterRef.current++}`;
-      const placed=findAvailablePlacement(preset,piece.id,occupied,uid) ?? createPlacedItem(preset,piece.id,occupied,uid);
-      if (placed) { const inSet = { ...placed, kit:setId }; additions.push(inSet); occupied=[...occupied,inSet]; }
+    const requiredCount = activePieces.reduce((total, piece) => total + piece.count, 0);
+    if (currentItems.length + requiredCount > UI_CONFIG.MAX_PLACED_PIECES) {
+      setSpaceMessage(I18N[locale].pieceLimitReached(UI_CONFIG.MAX_PLACED_PIECES));
+      return;
     }
-    if (additions.length) { rememberItems(); layoutStartedAtRef.current ??= performance.now(); setSubmittedStats(null); setItems(previous=>[...previous,...additions]); setSelectedUid(additions.at(-1)!.uid); }
+
+    let occupied = [...cutItems, ...currentItems];
+    const additions: PlacedItem[] = [];
+    const piecesToPlace = activePieces
+      .flatMap(piece => Array.from({ length:piece.count }, () => piece))
+      .sort((a, b) => area(b.polygon) - area(a.polygon));
+    const setId = setIdCounterRef.current;
+    for (const piece of piecesToPlace) {
+      const uid=`piece-${uidCounterRef.current++}`;
+      const placed = findAvailablePlacement(preset, piece.id, occupied, uid)
+        ?? createPlacedItem(preset, piece.id, occupied, uid);
+      if (!placed) continue;
+      const inSet = { ...placed, kit:setId };
+      additions.push(inSet);
+      occupied=[...occupied,inSet];
+    }
+    if (additions.length) {
+      setIdCounterRef.current++;
+      rememberItems();
+      const nextItems = [...itemsRef.current, ...additions];
+      itemsRef.current = nextItems;
+      layoutStartedAtRef.current ??= performance.now();
+      setSubmittedStats(null);
+      setSpaceMessage(null);
+      setItems(nextItems);
+      setSelectedUid(additions.at(-1)!.uid);
+      const enteringUids = new Set(additions.map(item => item.uid));
+      setAnimatedPieceUids(enteringUids);
+      const timer = window.setTimeout(() => {
+        setAnimatedPieceUids(current => current === enteringUids ? new Set() : current);
+      }, 1700);
+      timersRef.current.push(timer);
+    }
   };
   const friendlyErrors = checkResult.errors.map(error => formatFriendlyError(error, preset, items, locale));
   const submitLayout = () => {
@@ -242,8 +332,12 @@ export function App() {
 
   const handleAddPiece = useCallback(
     (pieceId: string, dropPoint?: { x: number; y: number }) => {
+      if (itemsRef.current.length >= UI_CONFIG.MAX_PLACED_PIECES) {
+        setSpaceMessage(I18N[locale].pieceLimitReached(UI_CONFIG.MAX_PLACED_PIECES));
+        return;
+      }
       const uid = `piece-${uidCounterRef.current++}`;
-      const occupied = [...cutItems, ...items];
+      const occupied = [...cutItems, ...itemsRef.current];
       const autoPlacement = dropPoint
         ? null
         : findAvailablePlacement(preset, pieceId, occupied, uid);
@@ -252,14 +346,16 @@ export function App() {
         : autoPlacement ?? createPlacedItem(preset, pieceId, occupied, uid);
       if (!created) return;
       rememberItems();
+      const nextItems = [...itemsRef.current, created];
+      itemsRef.current = nextItems;
       layoutStartedAtRef.current ??= performance.now();
       setSubmittedStats(null);
-      setItems((prev) => [...prev, created]);
+      setItems(nextItems);
       setSpaceMessage(null);
       setSelectedUid(uid);
       setAnimationPhase('idle');
     },
-    [cutItems, items, preset, rememberItems],
+    [cutItems, locale, preset, rememberItems],
   );
 
   const handleMove = useCallback((uid: string, x: number, y: number, phase?: 'start' | 'end') => {
@@ -287,14 +383,10 @@ export function App() {
     setSpaceMessage(null);
     setItems((prev) => prev.map((item) => {
       if (item.uid !== uid) return item;
-      const piece = preset.pieces.find(candidate => candidate.id === item.piece);
-      if (!piece) return item;
-      const currentCenter = polygonCentroid(transform(piece.polygon, item.rot as Rotation, item.x, item.y));
       const nextRot = ((item.rot + angle) % 360 + 360) % 360;
-      const nextCenter = polygonCentroid(rotate(piece.polygon, nextRot));
-      return { ...item, rot: nextRot, x: Math.round(currentCenter[0] - nextCenter[0]), y: Math.round(currentCenter[1] - nextCenter[1]) };
+      return { ...item, rot: nextRot };
     }));
-  }, [preset, rememberItems]);
+  }, [rememberItems]);
 
   const handleDelete = useCallback((uid: string, fromMove = false) => {
     if (!itemsRef.current.some(item => item.uid === uid)) return;
@@ -359,6 +451,7 @@ export function App() {
       <HeaderBar
         locale={locale}
         onSelectLocale={setLocale}
+        onOpenRules={() => setIsRulesOpen(true)}
       />
 
       <main className="workspace-grid">
@@ -371,13 +464,14 @@ export function App() {
           <label className="file-input-label">{I18N[locale].uploadJson}<input type="file" accept="application/json,.json" aria-label={I18N[locale].uploadJson} onChange={async (e) => { const file=e.target.files?.[0]; if(file){setSampleName(file.name); setActiveSourceId(file.name); const raw=await file.text(); let normalized=raw; try { normalized=formatAliasedJson(raw); } catch {} applyJson(normalized, file.name);} }} /></label>
           <textarea ref={inputTextareaRef} className="input-json-editor" aria-label={I18N[locale].inputAria} spellCheck={false} value={inputJson} onChange={(e) => applyJson(e.target.value)} />
           {inputError && <p className="json-error" role="alert">{inputError}</p>}
-          <button className="btn btn-primary add-set-button" disabled={Boolean(inputError)} onClick={handleAddSet}>{I18N[locale].addSet}</button>
+          <button className="btn btn-primary add-set-button" disabled={Boolean(inputError) || items.length >= UI_CONFIG.MAX_PLACED_PIECES} onClick={handleAddSet}>{I18N[locale].addSet}</button>
         </aside>
 
         <FabricCanvas
           preset={preset}
           locale={locale}
           items={items}
+          animatedPieceUids={animatedPieceUids}
           cutItems={cutItems}
           spaceMessage={spaceMessage}
           selectedUid={selectedUid}
@@ -397,8 +491,17 @@ export function App() {
         />
 
         <div className="layout-summary panel">
-          <div className="panel-header"><h2 className="panel-title">{I18N[locale].outputTitle}</h2><button className="btn btn-ghost" onClick={() => downloadJson(outputJson)}>{I18N[locale].downloadBtn}</button></div>
-          <p className="panel-hint">{I18N[locale].outputHint}</p><pre ref={outputPreRef} className="live-json">{outputJson}</pre>
+          <div className="panel-header">
+            <h2 className="panel-title">{I18N[locale].outputTitle}</h2>
+            <div className="output-actions">
+              <input ref={outputFileRef} type="file" accept="application/json,.json" hidden onChange={event => { const file = event.target.files?.[0]; if (file) void importOutputJson(file); event.target.value = ''; }} />
+              <button className="btn btn-ghost" onClick={() => outputFileRef.current?.click()}>{I18N[locale].importOutputBtn}</button>
+              <button className="btn btn-ghost" onClick={() => downloadJson(outputJson)}>{I18N[locale].downloadBtn}</button>
+            </div>
+          </div>
+          <p className="panel-hint">{I18N[locale].outputHint}</p>
+          {outputImportError && <p className="json-error" role="alert">{outputImportError}</p>}
+          <pre ref={outputPreRef} className="live-json">{outputJson}</pre>
         </div>
       </main>
       {submittedStats && isResultsOpen && <div className="results-backdrop" onClick={() => setIsResultsOpen(false)}>
@@ -418,6 +521,7 @@ export function App() {
           <button type="button" className="btn btn-primary results-done" onClick={() => setIsResultsOpen(false)}>{I18N[locale].closeBtn}</button>
         </section>
       </div>}
+      {isRulesOpen && <RulesSlideshow locale={locale} onClose={closeRules} />}
     </div>
   );
 }
@@ -433,6 +537,22 @@ function namespacePreset(preset: GarmentPreset, sourceId: string): GarmentPreset
       displayCode: alphabeticCode(index),
     })),
   };
+}
+
+function resolveOutputPiece(preset: GarmentPreset, pieceRef: unknown, pieceId: unknown) {
+  if (typeof pieceRef === 'string') {
+    const referenced = preset.pieces.find(piece => piece.id === pieceRef);
+    if (referenced) return referenced;
+  }
+  if (typeof pieceId !== 'string') return null;
+  const exactMatches = preset.pieces.filter(piece => piece.id === pieceId || piece.label === pieceId);
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) return null;
+  const displayMatches = preset.pieces.filter(piece => {
+    if (!piece.displayCode || !pieceId.startsWith(piece.displayCode)) return false;
+    return /^\d+$/.test(pieceId.slice(piece.displayCode.length));
+  });
+  return displayMatches.length === 1 ? displayMatches[0] : null;
 }
 
 function placementDisplayLabel(preset: GarmentPreset, items: readonly PlacedItem[], target: PlacedItem): string {
@@ -466,7 +586,7 @@ function mergePresets(sources: GarmentPreset[], active: GarmentPreset): GarmentP
 
 function parseJsonPreset(source: string, locale: Locale = 'vi'): GarmentPreset {
   const copy = I18N[locale];
-  const data = JSON.parse(source) as { L?: number; W?: number; pieces?: Array<{id?: string; quantity?: number; count?: number; shape?: string; vertices?: [number,number][]; radius?: number}> };
+  const data = JSON.parse(source) as { L?: number; W?: number; pieces?: Array<{id?: string; quantity?: number; count?: number; shape?: string; vertices?: [number,number][]; radius?: number; x0?: number; y0?: number}> };
   const sheetL = data.L ?? 6000;
   const sheetW = data.W ?? 1500;
   if (!Number.isFinite(sheetL) || !Number.isFinite(sheetW) || sheetL <= 0 || sheetW <= 0 || !Array.isArray(data.pieces) || !data.pieces.length) throw new Error(copy.inputNeedsSheet);
@@ -474,15 +594,23 @@ function parseJsonPreset(source: string, locale: Locale = 'vi'): GarmentPreset {
   const pieces = data.pieces.map((piece, index) => {
     if (!piece.id) throw new Error(copy.inputPieceIdMissing);
     let polygon: [number,number][];
-    if (piece.shape === 'circle') {
-      if (!Number.isFinite(piece.radius) || piece.radius! <= 0) throw new Error(copy.inputInvalidRadius(piece.id));
-      polygon = Array.from({length:48},(_,i)=>[Math.round(piece.radius!+piece.radius!*Math.cos(i*Math.PI/24)),Math.round(piece.radius!+piece.radius!*Math.sin(i*Math.PI/24))] as [number,number]);
+    const isCircle = piece.radius !== undefined || piece.shape === 'circle';
+    if (isCircle) {
+      if (!Number.isInteger(piece.radius) || piece.radius! < 1 ||
+        (piece.x0 !== undefined && !Number.isFinite(piece.x0)) ||
+        (piece.y0 !== undefined && !Number.isFinite(piece.y0))) {
+        throw new Error(copy.inputInvalidRadius(piece.id));
+      }
+      const cx = (piece.x0 ?? 0) + piece.radius!;
+      const cy = (piece.y0 ?? 0) + piece.radius!;
+      polygon = Array.from({length:128},(_,i)=>[cx + piece.radius! * Math.cos(i * Math.PI / 64), cy + piece.radius! * Math.sin(i * Math.PI / 64)] as [number,number]);
     } else {
       if (!Array.isArray(piece.vertices) || piece.vertices.length < 3) throw new Error(copy.inputInvalidVertices(piece.id));
+      if (piece.vertices.some(point => !Array.isArray(point) || point.length < 2 || !Number.isFinite(point[0]) || !Number.isFinite(point[1]))) throw new Error(copy.inputInvalidVertices(piece.id));
       polygon = piece.vertices.filter((point, index, vertices) => index === 0 || point[0] !== vertices[index - 1][0] || point[1] !== vertices[index - 1][1]);
       if (polygon.length > 1 && polygon[0][0] === polygon[polygon.length - 1][0] && polygon[0][1] === polygon[polygon.length - 1][1]) polygon.pop();
     }
-    return { ...palette[index % palette.length], id: piece.id, label: piece.id, shortLabel: piece.id, count: piece.quantity ?? piece.count ?? 1, polygon };
+    return { ...palette[index % palette.length], id: piece.id, label: piece.id, shortLabel: piece.id, count: piece.quantity ?? piece.count ?? 1, polygon, circleRadius: isCircle ? piece.radius : undefined };
   });
   return { ...GARMENT_PRESETS.shirt, id:'shirt', name:copy.inputTitle, subtitle:`${pieces.length} ${copy.paletteTypesUnit}`, sheetL, sheetW, pieces };
 }

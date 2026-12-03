@@ -3,9 +3,9 @@ import { ROTATION_CONFIG, SHEET_CONFIG } from '../config/constants.ts';
 import { I18N, type Locale } from '../config/i18n.ts';
 import type { GarmentPreset } from '../data/presets.ts';
 import {
+  boundingRadius,
   boundingBox,
-  rotate,
-  transform,
+  transformPlacement,
   type Rotation,
 } from '../geometry.ts';
 
@@ -61,19 +61,18 @@ export function createPlacedItem(
   if (!def) return null;
 
   const rot: Rotation = 0;
-  const bbox = boundingBox(rotate(def.polygon, rot));
-  const width = bbox.maxX - bbox.minX;
-  const height = bbox.maxY - bbox.minY;
+  const radius = boundingRadius(def.polygon);
+  const side = radius * 2;
 
   const rawX = dropPoint
-    ? dropPoint.x - width / 2 - bbox.minX
+    ? dropPoint.x - radius
     : SHEET_CONFIG.INITIAL_SPAWN_OFFSET_MM +
-      ((existing.length * SHEET_CONFIG.SPAWN_STEP_MM) % Math.max(1, preset.sheetL - width - SHEET_CONFIG.INITIAL_SPAWN_OFFSET_MM));
+      ((existing.length * SHEET_CONFIG.SPAWN_STEP_MM) % Math.max(1, preset.sheetL - side - SHEET_CONFIG.INITIAL_SPAWN_OFFSET_MM));
 
   const rawY = dropPoint
-    ? dropPoint.y - height / 2 - bbox.minY
-    : SHEET_CONFIG.INITIAL_SPAWN_OFFSET_MM +
-      ((existing.length * SHEET_CONFIG.SPAWN_STEP_MM) % Math.max(1, preset.sheetW - height - SHEET_CONFIG.INITIAL_SPAWN_OFFSET_MM));
+    ? preset.sheetW - dropPoint.y - radius
+    : preset.sheetW - SHEET_CONFIG.INITIAL_SPAWN_OFFSET_MM - side -
+      ((existing.length * SHEET_CONFIG.SPAWN_STEP_MM) % Math.max(1, preset.sheetW - side - SHEET_CONFIG.INITIAL_SPAWN_OFFSET_MM));
 
   const x = snapValue(rawX, snapMm);
   const y = snapValue(rawY, snapMm);
@@ -126,7 +125,7 @@ function subtractRectangles(freeRects: FreeRect[], obstacle: FreeRect): FreeRect
   ));
 }
 
-/** Place with MaxRects free-space rectangles and a best-short-side-fit score. */
+/** Place using the actual rotated piece bounds, with a best-short-side-fit score. */
 export function findAvailablePlacement(
   preset: GarmentPreset,
   pieceId: string,
@@ -140,7 +139,11 @@ export function findAvailablePlacement(
   const obstacleBounds = occupied.flatMap((item) => {
     const obstacleDef = preset.pieces.find((piece) => piece.id === item.piece);
     if (!obstacleDef) return [];
-    const polygon = transform(obstacleDef.polygon, item.rot as Rotation, item.x, item.y);
+    if (obstacleDef.circleRadius !== undefined) {
+      const radius = obstacleDef.circleRadius;
+      return [{ minX:item.x, minY:item.y, maxX:item.x + radius * 2, maxY:item.y + radius * 2 }];
+    }
+    const polygon = transformPlacement(obstacleDef.polygon, item.rot as Rotation, item.x, item.y);
     return [boundingBox(polygon)];
   });
   let freeRects: FreeRect[] = [{ x: 0, y: 0, w: preset.sheetL, h: preset.sheetW }];
@@ -154,24 +157,61 @@ export function findAvailablePlacement(
     }
   }
 
-  for (const rot of [0, 90, 180, 270] as const) {
-    const rotated = rotate(def.polygon, rot);
-    const bounds = boundingBox(rotated);
+  const baseBounds = def.circleRadius === undefined
+    ? ROTATION_CONFIG.ALLOWED_ROTATIONS.map((rot) => ({
+      rot,
+      bounds:boundingBox(transformPlacement(def.polygon, rot, 0, 0)),
+    }))
+    : ROTATION_CONFIG.ALLOWED_ROTATIONS.map((rot) => ({
+      rot,
+      bounds:{ minX:0, minY:0, maxX:def.circleRadius! * 2, maxY:def.circleRadius! * 2 },
+    }));
+
+  const candidates = baseBounds.flatMap(({ rot, bounds }) => {
     const width = bounds.maxX - bounds.minX;
     const height = bounds.maxY - bounds.minY;
-    const fits = freeRects
-      .filter((rect) => width <= rect.w && height <= rect.h)
-      .sort((a, b) =>
-        Math.min(a.w - width, a.h - height) - Math.min(b.w - width, b.h - height),
-      );
+    const placementSide = def.circleRadius === undefined
+      ? boundingRadius(def.polygon) * 2
+      : def.circleRadius * 2;
+    return freeRects.flatMap((rect) => {
+      if (width > rect.w || height > rect.h) return [];
+      const leftoverW = rect.w - width;
+      const leftoverH = rect.h - height;
+      const xs = [rect.x - bounds.minX, rect.x + rect.w - bounds.maxX];
+      const ys = [rect.y - bounds.minY, rect.y + rect.h - bounds.maxY];
+      return xs.flatMap((rawX) => ys.flatMap((rawY) => {
+        const x = Math.max(0, rawX);
+        const y = Math.max(0, rawY);
+        const placedBounds = {
+          minX:bounds.minX + x,
+          minY:bounds.minY + y,
+          maxX:bounds.maxX + x,
+          maxY:bounds.maxY + y,
+        };
+        if (placedBounds.minX < rect.x - 1e-6 || placedBounds.minY < rect.y - 1e-6 ||
+          placedBounds.maxX > rect.x + rect.w + 1e-6 || placedBounds.maxY > rect.y + rect.h + 1e-6 ||
+          x + placementSide > preset.sheetL + 1e-6 || y + placementSide > preset.sheetW + 1e-6) return [];
+        return [{
+          rot,
+          x,
+          y,
+          shortSideFit:Math.min(leftoverW, leftoverH),
+          areaFit:rect.w * rect.h - width * height,
+          longSideFit:Math.max(leftoverW, leftoverH),
+        }];
+      }));
+    });
+  }).sort((a, b) =>
+    a.shortSideFit - b.shortSideFit ||
+    a.areaFit - b.areaFit ||
+    a.longSideFit - b.longSideFit ||
+    a.y - b.y ||
+    a.x - b.x ||
+    a.rot - b.rot,
+  );
 
-    for (const rect of fits) {
-      const x = rect.x - bounds.minX;
-      const y = rect.y - bounds.minY;
-      return { uid, piece: pieceId, kit, rot, x, y };
-    }
-  }
-  return null;
+  const best = candidates[0];
+  return best ? { uid, piece:pieceId, kit, rot:best.rot, x:best.x, y:best.y } : null;
 }
 
 /** Count how many instances of each piece id are currently placed. */

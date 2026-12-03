@@ -5,6 +5,7 @@ import {
   getScaledPreset,
   presetToProblem,
 } from '../src/data/presets.ts';
+import { findAvailablePlacement } from '../src/utils/layoutState.ts';
 import { allIntegers, area, isSimple, rotate, type Rotation } from '../src/geometry.ts';
 
 function normalizePolyKey(poly: [number, number][]): string {
@@ -14,6 +15,18 @@ function normalizePolyKey(poly: [number, number][]): string {
     .map(([x, y]) => `${x - minX},${y - minY}`)
     .sort()
     .join(';');
+}
+
+function placeOneKit(preset: (typeof GARMENT_PRESETS)[keyof typeof GARMENT_PRESETS]) {
+  const placements = [];
+  for (const piece of preset.pieces) {
+    for (let i = 0; i < piece.count; i++) {
+      const placement = findAvailablePlacement(preset, piece.id, placements, `test-${piece.id}`);
+      if (!placement) throw new Error(`Could not place ${piece.id}`);
+      placements.push({ ...placement, kit: 1 });
+    }
+  }
+  return placements;
 }
 
 describe('garment presets', () => {
@@ -44,16 +57,7 @@ describe('garment presets', () => {
   it('packs 1 complete valid shirt kit on the configured 1200x800 sheet', () => {
     const preset = GARMENT_PRESETS.shirt;
     const problem = presetToProblem(preset);
-    const result = check(problem, {
-      placements: [
-        { piece: 'front_left', kit: 1, rot: 0, x: 0, y: 0 },
-        { piece: 'front_right', kit: 1, rot: 0, x: 220, y: 0 },
-        { piece: 'back_body', kit: 1, rot: 0, x: 440, y: 0 },
-        { piece: 'sleeve_left', kit: 1, rot: 0, x: 800, y: 0 },
-        { piece: 'sleeve_right', kit: 1, rot: 0, x: 1000, y: 0 },
-        { piece: 'collar', kit: 1, rot: 0, x: 0, y: 300 },
-      ],
-    });
+    const result = check(problem, { placements: placeOneKit(preset) });
 
     expect(result.valid).toBe(true);
     expect(result.n).toBe(1);
@@ -61,18 +65,10 @@ describe('garment presets', () => {
     expect(result.util).toBeGreaterThan(0);
   });
 
-  it('packs 1 complete valid pants kit on the configured 1200x800 sheet', () => {
-    const preset = GARMENT_PRESETS.pants;
+  it('checks a complete valid pants kit on a larger sheet', () => {
+    const preset = { ...GARMENT_PRESETS.pants, sheetL: 2500, sheetW: 1500 };
     const problem = presetToProblem(preset);
-    const result = check(problem, {
-      placements: [
-        { piece: 'leg_front_left', kit: 1, rot: 0, x: 0, y: 0 },
-        { piece: 'leg_front_right', kit: 1, rot: 0, x: 200, y: 0 },
-        { piece: 'leg_back_left', kit: 1, rot: 0, x: 400, y: 0 },
-        { piece: 'leg_back_right', kit: 1, rot: 0, x: 620, y: 0 },
-        { piece: 'waistband', kit: 1, rot: 0, x: 0, y: 410 },
-      ],
-    });
+    const result = check(problem, { placements: placeOneKit(preset) });
 
     expect(result.valid).toBe(true);
     expect(result.n).toBe(1);

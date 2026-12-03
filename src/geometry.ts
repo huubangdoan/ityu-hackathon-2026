@@ -1,9 +1,9 @@
 /**
- * Exact 2D computational geometry for integer-coordinate simple polygons.
+ * 2D computational geometry for simple polygons.
  *
  * TRANSFORM ORDER (required by specification):
- * Rotate `poly` counter-clockwise by `rot` degrees (0 / 90 / 180 / 270)
- * around the original polygon's origin (0, 0) FIRST, then translate by (x, y).
+ * Placements use the challenge's fixed square of side 2R, centered on the
+ * polygon's area centroid. Coordinates are in the fabric's x-right, y-up frame.
  */
 
 export type Point = [number, number];
@@ -79,6 +79,11 @@ export function area(poly: Polygon): number {
  * Uses exact integer arithmetic (no trigonometry).
  */
 export function rotate(poly: Polygon, rot: Rotation): Polygon {
+  const normalized = ((rot % 360) + 360) % 360;
+  if (normalized === 0) return poly.map(([x, y]) => [x, y]);
+  if (normalized === 90) return poly.map(([x, y]) => [nz(-y), nz(x)]);
+  if (normalized === 180) return poly.map(([x, y]) => [nz(-x), nz(-y)]);
+  if (normalized === 270) return poly.map(([x, y]) => [nz(y), nz(-x)]);
   const radians = (rot * Math.PI) / 180;
   const cos = Math.cos(radians);
   const sin = Math.sin(radians);
@@ -96,6 +101,42 @@ export function transform(
   y: number,
 ): Polygon {
   return rotate(poly, rot).map(([px, py]) => [nz(px + x), nz(py + y)]);
+}
+
+/** Place and rotate a polygon using the fixed 2R box centered on its centroid. */
+export function transformPlacement(poly: Polygon, rot: Rotation, x: number, y: number): Polygon {
+  const [gx, gy] = polygonCentroid(poly);
+  const radius = boundingRadius(poly, [gx, gy]);
+  const radians = (rot * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  const cx = x + radius;
+  const cy = y + radius;
+  return poly.map(([px, py]) => {
+    const dx = px - gx;
+    const dy = py - gy;
+    return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+  });
+}
+
+export function boundingRadius(poly: Polygon, center = polygonCentroid(poly)): number {
+  return Math.max(0, ...poly.map(([x, y]) => Math.hypot(x - center[0], y - center[1])));
+}
+
+/** Shoelace centroid; polygon must have non-zero area. */
+export function polygonCentroid(poly: Polygon): Point {
+  let area2 = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i];
+    const [x2, y2] = poly[(i + 1) % poly.length];
+    const crossVal = x1 * y2 - x2 * y1;
+    area2 += crossVal;
+    cx += (x1 + x2) * crossVal;
+    cy += (y1 + y2) * crossVal;
+  }
+  return area2 === 0 ? [0, 0] : [cx / (3 * area2), cy / (3 * area2)];
 }
 
 /** Axis-aligned bounding box of a polygon. */
@@ -189,7 +230,7 @@ export function segmentsIntersect(
 export function isSimple(poly: Polygon): boolean {
   const n = poly.length;
   if (n < 3) return false;
-  if (!allIntegers(poly)) return false;
+  if (!allIntegers(poly)) return isSimpleFloat(poly);
   if (signedArea2(poly) === 0n) return false;
 
   // Pairwise distinct vertices
@@ -228,6 +269,38 @@ export function isSimple(poly: Polygon): boolean {
     }
   }
 
+  return true;
+}
+
+function isSimpleFloat(poly: Polygon): boolean {
+  const n = poly.length;
+  if (poly.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) return false;
+  const seen = new Set<string>();
+  let area2 = 0;
+  for (let i = 0; i < n; i++) {
+    const [x, y] = poly[i];
+    const [nx, ny] = poly[(i + 1) % n];
+    if (x === nx && y === ny) return false;
+    const key = `${x},${y}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    area2 += x * ny - nx * y;
+    const [px, py] = poly[(i + n - 1) % n];
+    const ux = px - x;
+    const uy = py - y;
+    const vx = nx - x;
+    const vy = ny - y;
+    if (Math.abs(ux * vy - uy * vx) <= 1e-12 && ux * vx + uy * vy > 0) return false;
+  }
+  if (Math.abs(area2) <= 1e-12) return false;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      if (segmentIntersectionPointFloat(a, b, poly[j], poly[(j + 1) % n])) return false;
+    }
+  }
   return true;
 }
 
@@ -367,15 +440,15 @@ function pointToSegmentDistSqExact(
  * Check whether the minimum Euclidean distance between polygons `a` and `b`
  * is at least `g`, using exact BigInt rational comparisons (zero float error).
  */
-export function minDistSqAtLeast(a: Polygon, b: Polygon, g: number): boolean {
+export function minDistSqAtLeast(a: Polygon, b: Polygon, g: number, epsilon = 1e-6): boolean {
+  const requiredGap = Math.max(0, g - epsilon);
   if (!allIntegers(a) || !allIntegers(b)) {
-    return minDistFloatAtLeast(a, b, g);
+    return minDistFloatAtLeast(a, b, requiredGap);
   }
-  if (g < 0) return true;
-  if (g === 0) return !polygonsOverlap(a, b);
+  if (requiredGap === 0) return !polygonsOverlap(a, b);
   if (polygonsOverlap(a, b)) return false;
 
-  const { num: gNum, den: gDen } = toExactRational(g);
+  const { num: gNum, den: gDen } = toExactRational(requiredGap);
   const gSqNum = gNum * gNum;
   const gSqDen = gDen * gDen;
 
@@ -403,6 +476,17 @@ export function minDistSqAtLeast(a: Polygon, b: Polygon, g: number): boolean {
   }
 
   return true;
+}
+
+/** Euclidean distance from a point to a filled polygon (zero inside or on its edge). */
+export function distancePointToPolygon(point: Point, polygon: Polygon): number {
+  if (pointInPolygonFloat(point, polygon)) return 0;
+  let bestSq = Infinity;
+  for (let i = 0; i < polygon.length; i++) {
+    const closest = closestPointOnSegmentFloat(point, polygon[i], polygon[(i + 1) % polygon.length]);
+    bestSq = Math.min(bestSq, (point[0] - closest[0]) ** 2 + (point[1] - closest[1]) ** 2);
+  }
+  return Math.sqrt(bestSq);
 }
 
 function pointInPolygonFloat(point: Point, polygon: Polygon): boolean {
@@ -451,7 +535,7 @@ function minDistFloatAtLeast(a: Polygon, b: Polygon, gap: number): boolean {
       );
     }
   }
-  return minDistanceSq + 1e-8 >= gap * gap;
+  return Math.sqrt(minDistanceSq) + 1e-10 >= gap;
 }
 
 /** Float helper: closest point on segment AB to point P. */
