@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { check } from './checker.ts';
+import { lazy, Suspense, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FabricCanvas } from './components/FabricCanvas.tsx';
 import { type AnimationPhase } from './components/GarmentAssembly.tsx';
 import { HeaderBar } from './components/HeaderBar.tsx';
-import { InteractiveGuide } from './components/InteractiveGuide.tsx';
-import { RulesSlideshow } from './components/RulesSlideshow.tsx';
+import { OverlaySkeleton } from './components/OverlaySkeleton.tsx';
 import { KEYBOARD_SHORTCUTS, UI_CONFIG } from './config/constants.ts';
 import { I18N, type Locale } from './config/i18n.ts';
 import {
@@ -13,13 +11,23 @@ import {
   type GarmentPreset,
 } from './data/presets.ts';
 import { INPUT_SAMPLES } from './data/samples.ts';
-import { area, minDistSqAtLeast, transformPlacement, type Rotation } from './geometry.ts';
+import { transformPlacement } from './geometry.ts';
+import { useFrameScheduler } from './hooks/useFrameScheduler.ts';
+import { useLayoutAnalysis } from './hooks/useLayoutAnalysis.ts';
+import { GUIDE_SEEN_KEY, RULES_SEEN_KEY, loadInteractiveGuide, loadRulesSlideshow } from './overlays.ts';
+import type { AnalysisSource } from './utils/layoutAnalysis.ts';
 import {
   createPlacedItem,
   findAvailablePlacement,
   formatFriendlyError,
   type PlacedItem,
 } from './utils/layoutState.ts';
+import { buildOutputJson, cleanCoordinate } from './utils/outputJson.ts';
+
+const RulesSlideshow = lazy(loadRulesSlideshow);
+const InteractiveGuide = lazy(loadInteractiveGuide);
+
+const ENTER_ANIMATION_LIMIT = 60;
 
 export function App() {
   const [inputJson, setInputJson] = useState(SAMPLES[0].json);
@@ -34,12 +42,12 @@ export function App() {
   const [inputError, setInputError] = useState<string | null>(null);
   const [locale, setLocale] = useState<Locale>('vi');
   const [isRulesOpen, setIsRulesOpen] = useState(() => {
-    try { return localStorage.getItem('hackathon-rules-seen-v2') !== '1'; }
+    try { return localStorage.getItem(RULES_SEEN_KEY) !== '1'; }
     catch { return true; }
   });
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [guideAutoPending, setGuideAutoPending] = useState(() => {
-    try { return localStorage.getItem('hackathon-interactive-guide-seen-v1') !== '1'; }
+    try { return localStorage.getItem(GUIDE_SEEN_KEY) !== '1'; }
     catch { return true; }
   });
   const [items, setItems] = useState<PlacedItem[]>([]);
@@ -51,6 +59,7 @@ export function App() {
   const [animationPhase, setAnimationPhase] = useState<AnimationPhase>('idle');
   const [submittedStats, setSubmittedStats] = useState<null | { sets: number; pieces: number; wastePercent: number; wasteArea: number; fabricArea: number; elapsedSeconds: number; valid: boolean }>(null);
   const [isResultsOpen, setIsResultsOpen] = useState(false);
+  const [submitRequestedAt, setSubmitRequestedAt] = useState<number | null>(null);
 
   const itemsRef = useRef(items);
   const historyRef = useRef<{ past: PlacedItem[][]; future: PlacedItem[][] }>({ past: [], future: [] });
@@ -62,9 +71,10 @@ export function App() {
   const timersRef = useRef<number[]>([]);
   const layoutStartedAtRef = useRef<number | null>(null);
   const lastOutputTargetRef = useRef('');
+  const pendingSetsRef = useRef(0);
 
   const closeRules = useCallback(() => {
-    try { localStorage.setItem('hackathon-rules-seen-v2', '1'); } catch {}
+    try { localStorage.setItem(RULES_SEEN_KEY, '1'); } catch {}
     setIsRulesOpen(false);
   }, []);
 
@@ -76,7 +86,7 @@ export function App() {
   }, [isRulesOpen, guideAutoPending]);
 
   const closeGuide = useCallback(() => {
-    try { localStorage.setItem('hackathon-interactive-guide-seen-v1', '1'); } catch {}
+    try { localStorage.setItem(GUIDE_SEEN_KEY, '1'); } catch {}
     setIsGuideOpen(false);
   }, []);
 
@@ -130,104 +140,36 @@ export function App() {
   const activePreset = sourcePresets[activeSourceId] ?? Object.values(sourcePresets)[0];
   const preset = useMemo(() => mergePresets(Object.values(sourcePresets), activePreset), [sourcePresets, activePreset]);
   const problem = useMemo(() => presetToProblem(preset), [preset]);
-  const layoutCheckResult = useMemo(
-    () => check(problem, { placements: items }),
-    [problem, items],
+  const analysisSources = useMemo<AnalysisSource[]>(
+    () => Object.values(sourcePresets).map(source => ({
+      name: source.name,
+      pieces: source.pieces.map(piece => ({ id: piece.id, count: piece.count })),
+    })),
+    [sourcePresets],
   );
 
-  const fabricOverlapIndices = useMemo(() => {
-    const indices = new Set<number>();
-    items.forEach((item, index) => {
-      const piece = preset.pieces.find((candidate) => candidate.id === item.piece);
-      if (!piece) return;
-      const polygon = transformPlacement(piece.polygon, item.rot as Rotation, item.x, item.y);
-      if (cutItems.some((cutItem) => {
-        const cutPiece = preset.pieces.find((candidate) => candidate.id === cutItem.piece);
-        return cutPiece && !minDistSqAtLeast(
-          polygon,
-          transformPlacement(cutPiece.polygon, cutItem.rot as Rotation, cutItem.x, cutItem.y),
-          preset.gapMm,
-        );
-      })) indices.add(index);
-    });
-    return indices;
-  }, [cutItems, items, preset]);
+  // Validation runs in a background worker; the canvas never waits for it.
+  const analysis = useLayoutAnalysis(problem, analysisSources, items, cutItems);
+  const checkResult = analysis.result;
+  const friendlyErrors = useMemo(
+    () => checkResult.firstErrors.map(error => formatFriendlyError(error, preset, analysis.items, locale)),
+    [analysis.items, checkResult.firstErrors, locale, preset],
+  );
 
-  const checkResult = useMemo(() => {
-    const errors = layoutCheckResult.errors.filter(error => error.code !== 'INCOMPLETE_KIT');
-    if (fabricOverlapIndices.size > 0) {
-      errors.push({
-        code: 'INSUFFICIENT_FABRIC',
-        message: I18N[locale].errInsufficientFabricDetail,
-        placements: [...fabricOverlapIndices],
-      });
-    }
-    let completeSets = 0;
-    for (const source of Object.values(sourcePresets)) {
-      const sourcePieceIds = new Set(source.pieces.map(piece => piece.id));
-      const sourcePlacements = items.map((item, index) => ({item,index})).filter(({item}) => sourcePieceIds.has(item.piece));
-      const kitIds = [...new Set(sourcePlacements.map(({item}) => item.kit))];
-      for (const kitId of kitIds) {
-        const kitItems = sourcePlacements.filter(({item}) => item.kit === kitId);
-        const isComplete = source.pieces.every(piece => kitItems.filter(({item}) => item.piece === piece.id).length === piece.count);
-        if (isComplete) completeSets++;
-        else errors.push({ code:'INCOMPLETE_KIT', message:`Bộ ${kitId} của ${source.name} chưa đủ mảnh.`, placements:kitItems.map(({index}) => index) });
-      }
-    }
-    const sheetArea = preset.sheetL * preset.sheetW;
-    const cutArea = cutItems.reduce((sum, item) => {
-      const piece = preset.pieces.find((candidate) => candidate.id === item.piece);
-      return sum + (piece ? (piece.circleRadius === undefined ? area(piece.polygon) : Math.PI * piece.circleRadius ** 2) : 0);
-    }, 0);
-    if (errors.length > 0) {
-      return { ...layoutCheckResult, valid: false, n: 0, WA: sheetArea, util: 0, errors };
-    }
-    const currentArea = items.reduce((sum, item) => {
-      const piece = preset.pieces.find((candidate) => candidate.id === item.piece);
-      return sum + (piece ? (piece.circleRadius === undefined ? area(piece.polygon) : Math.PI * piece.circleRadius ** 2) : 0);
-    }, 0);
-    const usedArea = cutArea + currentArea;
-    return {
-      ...layoutCheckResult,
-      valid: errors.length === 0,
-      n: completeSets,
-      WA: Math.max(0, sheetArea - usedArea),
-      util: sheetArea > 0 ? Math.min(1, usedArea / sheetArea) : 0,
-      errors,
-    };
-  }, [cutItems, fabricOverlapIndices, items, layoutCheckResult, locale, preset, sourcePresets]);
-
-  const errorIndices = useMemo(() => {
-    const set = new Set<number>();
-    for (const err of checkResult.errors) {
-      for (const idx of err.placements) {
-        set.add(idx);
-      }
-    }
-    return set;
-  }, [checkResult]);
-
-  const outputJson = formatInputJson(JSON.stringify({ placements: items.map(item => {
-    const piece = preset.pieces.find(candidate => candidate.id === item.piece);
-    const placement = { set_id: item.kit, piece_id: placementDisplayLabel(preset, items, item) };
-    if (piece?.circleRadius !== undefined) {
-      return { ...placement, center: [cleanCoordinate(item.x + piece.circleRadius), cleanCoordinate(item.y + piece.circleRadius)] };
-    }
-    return {
-      ...placement,
-      vertices: piece
-        ? transformPlacement(piece.polygon, item.rot as Rotation, item.x, item.y).map(([x, y]) => [cleanCoordinate(x), cleanCoordinate(y)])
-        : [],
-    };
-  }) }, null, 2));
+  // The JSON preview is the largest text on the page. Build it from a deferred
+  // copy of the layout so React can render pieces first and fill it in after.
+  const deferredItems = useDeferredValue(items);
+  const isOutputStale = deferredItems !== items;
+  const outputBuild = useMemo(() => buildOutputJson(preset, deferredItems), [preset, deferredItems]);
 
   const applyJson = (source: string, sourceId = activeSourceId) => {
     setInputJson(source);
     try {
       const parsed = namespacePreset(parseJsonPreset(source, locale), sourceId);
-      setSourcePresets(current => ({ ...current, [sourceId]: parsed }));
       setInputError(null);
       setSelectedUid(null); setSpaceMessage(null); setSubmittedStats(null);
+      // Re-laying out a large sheet is not urgent; keep typing responsive.
+      startTransition(() => setSourcePresets(current => ({ ...current, [sourceId]: parsed })));
     } catch (error) {
       setInputError(error instanceof SyntaxError ? I18N[locale].inputJsonError : error instanceof Error ? error.message : I18N[locale].inputJsonError);
     }
@@ -280,64 +222,88 @@ export function App() {
     }
   };
 
+  // Scroll the JSON preview to the selected piece once the preview has caught up.
   useEffect(() => {
     if (!selectedUid) { lastOutputTargetRef.current = ''; return; }
-    const selected = items.find(item => item.uid === selectedUid);
-    if (!selected) return;
     if (lastOutputTargetRef.current === selectedUid) return;
+    const outputLine = outputBuild.pieceIdLineByUid.get(selectedUid);
+    if (outputLine === undefined) return;
     lastOutputTargetRef.current = selectedUid;
-    const outputMarker = `"set_id": ${JSON.stringify(selected.kit)},\n      "piece_id": ${JSON.stringify(placementDisplayLabel(preset, items, selected))}`;
-    const outputStart = outputJson.indexOf(outputMarker);
     const output = outputPreRef.current;
-    if (output && outputStart >= 0) {
+    if (output) {
       const outputLineHeight = Number.parseFloat(getComputedStyle(output).lineHeight) || 22;
-      const pieceIdOffset = outputStart + outputMarker.indexOf('"piece_id"');
-      const outputLine = outputJson.slice(0, pieceIdOffset).split('\n').length;
       output.scrollTop = (outputLine - 0.5) * outputLineHeight - output.clientHeight / 2;
     }
-  }, [items, outputJson, preset, selectedUid]);
+  }, [outputBuild, selectedUid]);
 
-  const handleAddSet = () => {
+  // Add-set clicks are cheap counters; the work happens once per frame, so
+  // hammering the button costs one layout and one render per frame at most.
+  const latestRef = useRef({ preset, sourcePresets, activeSourceId, locale, cutItems });
+  useLayoutEffect(() => { latestRef.current = { preset, sourcePresets, activeSourceId, locale, cutItems }; });
+
+  const addSets = useFrameScheduler(() => {
+    const requested = pendingSetsRef.current;
+    pendingSetsRef.current = 0;
+    if (requested === 0) return;
+    const { preset: currentPreset, sourcePresets: currentSources, activeSourceId: currentSourceId, locale: currentLocale, cutItems: currentCutItems } = latestRef.current;
     const currentItems = itemsRef.current;
-    const activePieces = sourcePresets[activeSourceId]?.pieces ?? [];
+    const activePieces = currentSources[currentSourceId]?.pieces ?? [];
     const requiredCount = activePieces.reduce((total, piece) => total + piece.count, 0);
-    if (currentItems.length + requiredCount > UI_CONFIG.MAX_PLACED_PIECES) {
-      setSpaceMessage(I18N[locale].pieceLimitReached(UI_CONFIG.MAX_PLACED_PIECES));
-      return;
+
+    const occupied: PlacedItem[] = [...currentCutItems, ...currentItems];
+    const additions: PlacedItem[] = [];
+    let hitLimit = false;
+    for (let requestIndex = 0; requestIndex < requested; requestIndex++) {
+      if (currentItems.length + additions.length + requiredCount > UI_CONFIG.MAX_PLACED_PIECES) {
+        hitLimit = true;
+        break;
+      }
+      const setId = setIdCounterRef.current;
+      let placedAny = false;
+      for (const piece of activePieces) {
+        for (let copyIndex = 0; copyIndex < piece.count; copyIndex++) {
+          const uid = `piece-${uidCounterRef.current++}`;
+          const placed = createPlacedItem(currentPreset, piece.id, occupied, uid);
+          if (!placed) continue;
+          const inSet = { ...placed, kit: setId };
+          additions.push(inSet);
+          occupied.push(inSet);
+          placedAny = true;
+        }
+      }
+      if (placedAny) setIdCounterRef.current++;
     }
 
-    let occupied = [...cutItems, ...currentItems];
-    const additions: PlacedItem[] = [];
-    const piecesToPlace = activePieces.flatMap(piece => Array.from({ length:piece.count }, () => piece));
-    const setId = setIdCounterRef.current;
-    for (const piece of piecesToPlace) {
-      const uid=`piece-${uidCounterRef.current++}`;
-      const placed = createPlacedItem(preset, piece.id, occupied, uid);
-      if (!placed) continue;
-      const inSet = { ...placed, kit:setId };
-      additions.push(inSet);
-      occupied=[...occupied,inSet];
-    }
     if (additions.length) {
-      setIdCounterRef.current++;
       rememberItems();
-      const nextItems = [...itemsRef.current, ...additions];
+      const nextItems = [...currentItems, ...additions];
       itemsRef.current = nextItems;
       layoutStartedAtRef.current ??= performance.now();
       setSubmittedStats(null);
       setSpaceMessage(null);
       setItems(nextItems);
       setSelectedUid(additions.at(-1)!.uid);
-      const enteringUids = new Set(additions.map(item => item.uid));
+      // Past a point the entrance animation is noise, so only the first pieces animate.
+      const enteringUids = new Set(additions.slice(0, ENTER_ANIMATION_LIMIT).map(item => item.uid));
       setAnimatedPieceUids(enteringUids);
       const timer = window.setTimeout(() => {
         setAnimatedPieceUids(current => current === enteringUids ? new Set() : current);
       }, 1700);
       timersRef.current.push(timer);
     }
+    if (hitLimit) setSpaceMessage(I18N[currentLocale].pieceLimitReached(UI_CONFIG.MAX_PLACED_PIECES));
+  });
+
+  const handleAddSet = () => {
+    pendingSetsRef.current++;
+    addSets.schedule();
   };
-  const friendlyErrors = checkResult.errors.map(error => formatFriendlyError(error, preset, items, locale));
-  const submitLayout = () => {
+
+  // Submitting waits for the background validation of the newest layout, so the
+  // reported numbers always describe exactly what is on the sheet.
+  const submitLayout = () => setSubmitRequestedAt(performance.now());
+  useEffect(() => {
+    if (submitRequestedAt === null || analysis.pending) return;
     const sheetArea = preset.sheetL * preset.sheetW;
     setSubmittedStats({
       sets: checkResult.n,
@@ -345,11 +311,12 @@ export function App() {
       wastePercent: sheetArea > 0 ? (checkResult.WA / sheetArea) * 100 : 0,
       wasteArea: checkResult.WA,
       fabricArea: sheetArea,
-      elapsedSeconds: layoutStartedAtRef.current === null ? 0 : Math.max(0, (performance.now() - layoutStartedAtRef.current) / 1000),
+      elapsedSeconds: layoutStartedAtRef.current === null ? 0 : Math.max(0, (submitRequestedAt - layoutStartedAtRef.current) / 1000),
       valid: checkResult.valid,
     });
     setIsResultsOpen(true);
-  };
+    setSubmitRequestedAt(null);
+  }, [analysis.pending, checkResult, items.length, preset.sheetL, preset.sheetW, submitRequestedAt]);
 
   const handleAddPiece = useCallback(
     (pieceId: string, dropPoint?: { x: number; y: number }) => {
@@ -497,11 +464,13 @@ export function App() {
           cutItems={cutItems}
           spaceMessage={spaceMessage}
           selectedUid={selectedUid}
-          errorIndices={errorIndices}
+          errorUids={analysis.errorUids}
           isCutting={animationPhase === 'cutting'}
           hasPlacements={items.length > 0}
           submitDisabled={Boolean(inputError)}
           violations={friendlyErrors}
+          violationCount={checkResult.errorCount}
+          isChecking={analysis.pending}
           onReset={handleReset}
           onSubmit={submitLayout}
           onSelect={setSelectedUid}
@@ -517,12 +486,12 @@ export function App() {
             <div className="output-actions">
               <input ref={outputFileRef} type="file" accept="application/json,.json" hidden onChange={event => { const file = event.target.files?.[0]; if (file) void importOutputJson(file); event.target.value = ''; }} />
               <button className="btn btn-ghost" onClick={() => outputFileRef.current?.click()}>{I18N[locale].importOutputBtn}</button>
-              <button className="btn btn-ghost" onClick={() => downloadJson(outputJson)}>{I18N[locale].downloadBtn}</button>
+              <button className="btn btn-ghost" onClick={() => downloadJson(buildOutputJson(preset, itemsRef.current).json)}>{I18N[locale].downloadBtn}</button>
             </div>
           </div>
           <p className="panel-hint">{I18N[locale].outputHint}</p>
           {outputImportError && <p className="json-error" role="alert">{outputImportError}</p>}
-          <pre ref={outputPreRef} className="live-json">{outputJson}</pre>
+          <pre ref={outputPreRef} className={`live-json ${isOutputStale ? 'is-stale' : ''}`} aria-busy={isOutputStale}>{outputBuild.json}</pre>
         </div>
       </main>
       {submittedStats && isResultsOpen && <div className="results-backdrop" onClick={() => setIsResultsOpen(false)}>
@@ -542,8 +511,8 @@ export function App() {
           <button type="button" className="btn btn-primary results-done" onClick={() => setIsResultsOpen(false)}>{I18N[locale].closeBtn}</button>
         </section>
       </div>}
-      {isRulesOpen && <RulesSlideshow locale={locale} onClose={closeRules} />}
-      {isGuideOpen && <InteractiveGuide locale={locale} onClose={closeGuide} />}
+      {isRulesOpen && <Suspense fallback={<OverlaySkeleton locale={locale} />}><RulesSlideshow locale={locale} onClose={closeRules} /></Suspense>}
+      {isGuideOpen && <Suspense fallback={null}><InteractiveGuide locale={locale} onClose={closeGuide} /></Suspense>}
     </div>
   );
 }
@@ -577,11 +546,6 @@ function resolveOutputPiece(preset: GarmentPreset, pieceRef: unknown, pieceId: u
   return displayMatches.length === 1 ? displayMatches[0] : null;
 }
 
-function cleanCoordinate(value: number): number {
-  const cleaned = Number(value.toFixed(6));
-  return Object.is(cleaned, -0) ? 0 : cleaned;
-}
-
 function parseOutputTransform(piece: GarmentPreset['pieces'][number], placement: Record<string, unknown>) {
   if (piece.circleRadius !== undefined && Array.isArray(placement.center) && placement.center.length === 2 &&
     placement.center.every(value => typeof value === 'number' && Number.isFinite(value))) {
@@ -613,14 +577,6 @@ function parseOutputTransform(piece: GarmentPreset['pieces'][number], placement:
     return { rotation: placement.rotation, x: placement.x, y: placement.y };
   }
   return null;
-}
-
-function placementDisplayLabel(preset: GarmentPreset, items: readonly PlacedItem[], target: PlacedItem): string {
-  const piece = preset.pieces.find(candidate => candidate.id === target.piece);
-  if (!piece) return target.piece;
-  const ordinal = items.slice(0, items.findIndex(item => item.uid === target.uid) + 1)
-    .filter(item => item.kit === target.kit && item.piece === target.piece).length;
-  return piece.displayCode ? `${piece.displayCode}${ordinal}` : piece.label;
 }
 
 function alphabeticCode(index: number): string {

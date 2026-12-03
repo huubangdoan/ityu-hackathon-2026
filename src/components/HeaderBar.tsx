@@ -15,7 +15,7 @@ export function HeaderBar({ locale, onSelectLocale, onOpenRules, onOpenGuide }: 
       <header className="header-bar">
         <div className="header-brand">
           <div className="brand-mark">
-            <img src="/ityouth-logo.png" alt={copy.logoAlt} />
+            <img src="/ityouth-logo-192.png" alt={copy.logoAlt} width={50} height={50} decoding="async" />
           </div>
           <div className="brand-copy">
             <h1 className="brand-title">{copy.brandTitle}</h1>

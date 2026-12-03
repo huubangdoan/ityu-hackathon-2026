@@ -1,0 +1,17 @@
+/*
+ * Static skeleton: its markup lives in index.html and is painted before any
+ * JavaScript runs, then replaced by React. It uses fixed colours because the
+ * theme variables are only applied from JS.
+ */
+html, body { margin: 0; height: 100%; background: #fff; }
+.sk-shell { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 12px; font-family: Inter, system-ui, -apple-system, sans-serif; }
+.sk-shell *, .sk-shell *::before, .sk-shell *::after { box-sizing: border-box; }
+.sk-header { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 7px 20px; border: 1px solid rgba(33,36,77,.12); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.08); }
+.sk-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(250px, 310px) minmax(0, 1fr) minmax(250px, 310px); gap: 10px; }
+.sk-panel { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 12px; border: 1px solid rgba(33,36,77,.12); border-radius: 12px; }
+.sk { display: block; border-radius: 8px; background: linear-gradient(90deg, rgba(74,38,171,.08) 25%, rgba(149,67,167,.2) 50%, rgba(74,38,171,.08) 75%); background-size: 200% 100%; animation: sk-shimmer 1.4s linear infinite; }
+.sk-circle { width: 50px; height: 50px; border-radius: 50%; flex: none; }
+.sk-grow { flex: 1; min-height: 0; }
+@keyframes sk-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (max-width: 1050px) { .sk-grid { grid-template-columns: 1fr; } .sk-side { display: none; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }

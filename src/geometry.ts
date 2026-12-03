@@ -103,24 +103,52 @@ export function transform(
   return rotate(poly, rot).map(([px, py]) => [nz(px + x), nz(py + y)]);
 }
 
+interface PlacementMeta {
+  gx: number;
+  gy: number;
+  radius: number;
+}
+
+/**
+ * Piece polygons are immutable definitions reused by every placement, so their
+ * centroid and bounding radius are computed once instead of on each transform.
+ */
+const placementMetaCache = new WeakMap<Polygon, PlacementMeta>();
+
+function placementMeta(poly: Polygon): PlacementMeta {
+  let meta = placementMetaCache.get(poly);
+  if (!meta) {
+    const [gx, gy] = polygonCentroid(poly);
+    meta = { gx, gy, radius: boundingRadius(poly, [gx, gy]) };
+    placementMetaCache.set(poly, meta);
+  }
+  return meta;
+}
+
 /** Place and rotate a polygon using the fixed 2R box centered on its centroid. */
 export function transformPlacement(poly: Polygon, rot: Rotation, x: number, y: number): Polygon {
-  const [gx, gy] = polygonCentroid(poly);
-  const radius = boundingRadius(poly, [gx, gy]);
+  const { gx, gy, radius } = placementMeta(poly);
   const radians = (rot * Math.PI) / 180;
   const cos = Math.cos(radians);
   const sin = Math.sin(radians);
   const cx = x + radius;
   const cy = y + radius;
-  return poly.map(([px, py]) => {
-    const dx = px - gx;
-    const dy = py - gy;
-    return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
-  });
+  const out: Polygon = new Array(poly.length);
+  for (let i = 0; i < poly.length; i++) {
+    const dx = poly[i][0] - gx;
+    const dy = poly[i][1] - gy;
+    out[i] = [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+  }
+  return out;
 }
 
 export function boundingRadius(poly: Polygon, center = polygonCentroid(poly)): number {
-  return Math.max(0, ...poly.map(([x, y]) => Math.hypot(x - center[0], y - center[1])));
+  let best = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const d = Math.hypot(poly[i][0] - center[0], poly[i][1] - center[1]);
+    if (d > best) best = d;
+  }
+  return best;
 }
 
 /** Shoelace centroid; polygon must have non-zero area. */
@@ -483,8 +511,10 @@ export function distancePointToPolygon(point: Point, polygon: Polygon): number {
   if (pointInPolygonFloat(point, polygon)) return 0;
   let bestSq = Infinity;
   for (let i = 0; i < polygon.length; i++) {
-    const closest = closestPointOnSegmentFloat(point, polygon[i], polygon[(i + 1) % polygon.length]);
-    bestSq = Math.min(bestSq, (point[0] - closest[0]) ** 2 + (point[1] - closest[1]) ** 2);
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    const dSq = pointSegmentDistSqFloat(point[0], point[1], a[0], a[1], b[0], b[1]);
+    if (dSq < bestSq) bestSq = dSq;
   }
   return Math.sqrt(bestSq);
 }
@@ -495,8 +525,7 @@ function pointInPolygonFloat(point: Point, polygon: Polygon): boolean {
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
     const a = polygon[j];
     const b = polygon[i];
-    const closest = closestPointOnSegmentFloat(point, a, b);
-    if (Math.hypot(point[0] - closest[0], point[1] - closest[1]) < 1e-8) return true;
+    if (pointSegmentDistSqFloat(point[0], point[1], a[0], a[1], b[0], b[1]) < 1e-16) return true;
     const crossesRay = (a[1] > point[1]) !== (b[1] > point[1]);
     if (crossesRay) {
       const crossingX = ((b[0] - a[0]) * (point[1] - a[1])) / (b[1] - a[1]) + a[0];
@@ -508,34 +537,48 @@ function pointInPolygonFloat(point: Point, polygon: Polygon): boolean {
 
 function polygonsOverlapFloat(a: Polygon, b: Polygon): boolean {
   if (a.length < 3 || b.length < 3) return false;
-  for (let i = 0; i < a.length; i++) {
+  const na = a.length;
+  const nb = b.length;
+  for (let i = 0; i < na; i++) {
     const a1 = a[i];
-    const a2 = a[(i + 1) % a.length];
-    for (let j = 0; j < b.length; j++) {
-      if (segmentIntersectionPointFloat(a1, a2, b[j], b[(j + 1) % b.length])) return true;
+    const a2 = a[(i + 1) % na];
+    for (let j = 0; j < nb; j++) {
+      if (segmentsIntersectFloat(a1, a2, b[j], b[(j + 1) % nb])) return true;
     }
   }
   return pointInPolygonFloat(a[0], b) || pointInPolygonFloat(b[0], a);
 }
 
+/** Squared distance from point (px, py) to segment (ax, ay)-(bx, by), without allocating. */
+function pointSegmentDistSqFloat(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq === 0) return (px - ax) ** 2 + (py - ay) ** 2;
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
+  return (px - (ax + t * abx)) ** 2 + (py - (ay + t * aby)) ** 2;
+}
+
 function minDistFloatAtLeast(a: Polygon, b: Polygon, gap: number): boolean {
   if (gap < 0) return true;
   if (polygonsOverlapFloat(a, b)) return false;
-  let minDistanceSq = Infinity;
-  for (let i = 0; i < a.length; i++) {
-    for (let j = 0; j < b.length; j++) {
-      const pointA = a[i];
-      const pointB = b[j];
-      const closestB = closestPointOnSegmentFloat(pointA, b[j], b[(j + 1) % b.length]);
-      const closestA = closestPointOnSegmentFloat(pointB, a[i], a[(i + 1) % a.length]);
-      minDistanceSq = Math.min(
-        minDistanceSq,
-        (pointA[0] - closestB[0]) ** 2 + (pointA[1] - closestB[1]) ** 2,
-        (pointB[0] - closestA[0]) ** 2 + (pointB[1] - closestA[1]) ** 2,
-      );
+  // Disjoint polygons: with no gap requirement every distance is acceptable.
+  if (gap === 0) return true;
+  const na = a.length;
+  const nb = b.length;
+  // Exit on the first vertex/edge pair closer than the gap instead of scanning
+  // for the global minimum; the pass/fail result is identical.
+  for (let i = 0; i < na; i++) {
+    const [ax, ay] = a[i];
+    const [ax2, ay2] = a[(i + 1) % na];
+    for (let j = 0; j < nb; j++) {
+      const [bx, by] = b[j];
+      const [bx2, by2] = b[(j + 1) % nb];
+      if (Math.sqrt(pointSegmentDistSqFloat(ax, ay, bx, by, bx2, by2)) + 1e-10 < gap) return false;
+      if (Math.sqrt(pointSegmentDistSqFloat(bx, by, ax, ay, ax2, ay2)) + 1e-10 < gap) return false;
     }
   }
-  return Math.sqrt(minDistanceSq) + 1e-10 >= gap;
+  return true;
 }
 
 /** Float helper: closest point on segment AB to point P. */
@@ -551,6 +594,49 @@ function closestPointOnSegmentFloat(p: Point, a: Point, b: Point): Point {
   return [a[0] + t * abx, a[1] + t * aby];
 }
 
+function isIntegerPoint(p: Point): boolean {
+  return Number.isInteger(p[0]) && Number.isInteger(p[1]);
+}
+
+/** Allocation-free boolean form of {@link segmentIntersectionPointFloat}. */
+function segmentsIntersectFloat(a: Point, b: Point, c: Point, d: Point): boolean {
+  // Cheap bounding-box rejection; the margin is far above the 1e-9 parametric tolerance used below.
+  const m = 1e-5;
+  if (Math.max(a[0], b[0]) < Math.min(c[0], d[0]) - m || Math.max(c[0], d[0]) < Math.min(a[0], b[0]) - m) return false;
+  if (Math.max(a[1], b[1]) < Math.min(c[1], d[1]) - m || Math.max(c[1], d[1]) < Math.min(a[1], b[1]) - m) return false;
+  if (isIntegerPoint(a) && isIntegerPoint(b) && isIntegerPoint(c) && isIntegerPoint(d)) {
+    if (!segmentsIntersect(a, b, c, d)) return false;
+  }
+  const rX = b[0] - a[0];
+  const rY = b[1] - a[1];
+  const sX = d[0] - c[0];
+  const sY = d[1] - c[1];
+  const denom = rX * sY - rY * sX;
+  if (Math.abs(denom) > 1e-12) {
+    const u = ((c[0] - a[0]) * rY - (c[1] - a[1]) * rX) / denom;
+    const t = ((c[0] - a[0]) * sY - (c[1] - a[1]) * sX) / denom;
+    return t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9;
+  }
+  // Collinear: intersect when an endpoint of one lies within the other's bounds.
+  return (
+    pointWithinSegmentBounds(a, a, b, c, d) ||
+    pointWithinSegmentBounds(b, a, b, c, d) ||
+    pointWithinSegmentBounds(c, a, b, c, d) ||
+    pointWithinSegmentBounds(d, a, b, c, d)
+  );
+}
+
+function pointWithinSegmentBounds(pt: Point, a: Point, b: Point, c: Point, d: Point): boolean {
+  const onAB =
+    pt[0] >= Math.min(a[0], b[0]) - 1e-9 && pt[0] <= Math.max(a[0], b[0]) + 1e-9 &&
+    pt[1] >= Math.min(a[1], b[1]) - 1e-9 && pt[1] <= Math.max(a[1], b[1]) + 1e-9;
+  if (!onAB) return false;
+  return (
+    pt[0] >= Math.min(c[0], d[0]) - 1e-9 && pt[0] <= Math.max(c[0], d[0]) + 1e-9 &&
+    pt[1] >= Math.min(c[1], d[1]) - 1e-9 && pt[1] <= Math.max(c[1], d[1]) + 1e-9
+  );
+}
+
 /** Float helper: intersection point of two closed segments if they intersect. */
 function segmentIntersectionPointFloat(
   a: Point,
@@ -558,7 +644,7 @@ function segmentIntersectionPointFloat(
   c: Point,
   d: Point,
 ): Point | null {
-  if (allIntegers([a, b, c, d]) && !segmentsIntersect(a, b, c, d)) {
+  if (isIntegerPoint(a) && isIntegerPoint(b) && isIntegerPoint(c) && isIntegerPoint(d) && !segmentsIntersect(a, b, c, d)) {
     return null;
   }
   const rX = b[0] - a[0];

@@ -33,7 +33,7 @@ export interface Placement {
 }
 
 export interface Solution {
-  placements: Placement[];
+  placements: readonly Placement[];
 }
 
 export type ErrorCode =
@@ -65,8 +65,52 @@ function isValidRotation(rot: number): rot is Rotation {
   return Number.isFinite(rot) && rot >= 0 && rot < 360;
 }
 
+/**
+ * Narrow-phase results keyed by the exact geometry of both placements. While a
+ * piece is dragged only the pairs that include it get new keys, so the rest of
+ * the layout is answered from the cache instead of being re-measured.
+ */
+interface PairCache {
+  signatureIds: Map<string, number>;
+  results: Map<number, boolean>;
+}
+
+const PAIR_CACHE_MAX_SIGNATURES = 120_000;
+const SIGNATURE_ID_RADIX = 67_108_864; // 2^26, keeps lo * radix + hi below 2^53
+const pairCaches = new WeakMap<PieceDef[], PairCache>();
+const simplePolygonCache = new WeakMap<Polygon, boolean>();
+
+function isSimpleCached(polygon: Polygon): boolean {
+  let simple = simplePolygonCache.get(polygon);
+  if (simple === undefined) {
+    simple = isSimple(polygon);
+    simplePolygonCache.set(polygon, simple);
+  }
+  return simple;
+}
+
+function getPairCache(pieces: PieceDef[]): PairCache {
+  let cache = pairCaches.get(pieces);
+  if (!cache || cache.signatureIds.size > PAIR_CACHE_MAX_SIGNATURES) {
+    cache = { signatureIds: new Map(), results: new Map() };
+    pairCaches.set(pieces, cache);
+  }
+  return cache;
+}
+
+function signatureId(cache: PairCache, pl: Placement): number {
+  const signature = `${pl.piece}|${pl.rot}|${pl.x}|${pl.y}`;
+  let id = cache.signatureIds.get(signature);
+  if (id === undefined) {
+    id = cache.signatureIds.size;
+    cache.signatureIds.set(signature, id);
+  }
+  return id;
+}
+
 interface PlacedGeometry {
   idx: number;
+  sigId: number;
   poly: Polygon;
   bbox: BBox;
   circleCenter?: [number, number];
@@ -146,7 +190,7 @@ export function check(problem: Problem, solution: Solution): CheckResult {
       continue;
     }
 
-    if (!isSimple(def.polygon)) {
+    if (!isSimpleCached(def.polygon)) {
       errors.push({
         code: 'NOT_SIMPLE',
         message: `Đa giác của mảnh "${def.id}" không phải đa giác đơn (tự cắt hoặc suy biến).`,
@@ -160,6 +204,7 @@ export function check(problem: Problem, solution: Solution): CheckResult {
 
   // Per-placement checks: piece ref, rotation, finite coordinates, sheet containment
   const transformed: PlacedGeometry[] = [];
+  const pairCache = getPairCache(problem.pieces);
 
   for (let i = 0; i < solution.placements.length; i++) {
     const pl = solution.placements[i];
@@ -216,16 +261,16 @@ export function check(problem: Problem, solution: Solution): CheckResult {
       });
     }
 
-    transformed.push({ idx: i, poly, bbox: pieceBounds, circleCenter, circleRadius: def.circleRadius });
+    transformed.push({ idx: i, sigId: signatureId(pairCache, pl), poly, bbox: pieceBounds, circleCenter, circleRadius: def.circleRadius });
   }
 
   // Pairwise gap check with the official 1e-6 mm tolerance.
   if (Number.isInteger(g) && g >= 0) {
+    const requiredGap = Math.max(0, g - 1e-6);
     for (let i = 0; i < transformed.length; i++) {
       const a = transformed[i];
       for (let j = i + 1; j < transformed.length; j++) {
         const b = transformed[j];
-        const requiredGap = Math.max(0, g - 1e-6);
         const separated =
           g > 0
             ? a.bbox.maxX + requiredGap <= b.bbox.minX ||
@@ -239,13 +284,20 @@ export function check(problem: Problem, solution: Solution): CheckResult {
 
         if (separated) continue;
 
-        const gapValid = a.circleCenter && b.circleCenter
-          ? Math.hypot(a.circleCenter[0] - b.circleCenter[0], a.circleCenter[1] - b.circleCenter[1]) + 1e-10 >= (a.circleRadius ?? 0) + (b.circleRadius ?? 0) + requiredGap
-          : a.circleCenter
-            ? distancePointToPolygon(a.circleCenter, b.poly) + 1e-10 >= (a.circleRadius ?? 0) + requiredGap
-            : b.circleCenter
-              ? distancePointToPolygon(b.circleCenter, a.poly) + 1e-10 >= (b.circleRadius ?? 0) + requiredGap
-              : minDistSqAtLeast(a.poly, b.poly, g, 1e-6);
+        const pairKey = a.sigId < b.sigId
+          ? a.sigId * SIGNATURE_ID_RADIX + b.sigId
+          : b.sigId * SIGNATURE_ID_RADIX + a.sigId;
+        let gapValid = pairCache.results.get(pairKey);
+        if (gapValid === undefined) {
+          gapValid = a.circleCenter && b.circleCenter
+            ? Math.hypot(a.circleCenter[0] - b.circleCenter[0], a.circleCenter[1] - b.circleCenter[1]) + 1e-10 >= (a.circleRadius ?? 0) + (b.circleRadius ?? 0) + requiredGap
+            : a.circleCenter
+              ? distancePointToPolygon(a.circleCenter, b.poly) + 1e-10 >= (a.circleRadius ?? 0) + requiredGap
+              : b.circleCenter
+                ? distancePointToPolygon(b.circleCenter, a.poly) + 1e-10 >= (b.circleRadius ?? 0) + requiredGap
+                : minDistSqAtLeast(a.poly, b.poly, g, 1e-6);
+          pairCache.results.set(pairKey, gapValid);
+        }
         if (!gapValid) {
           const pa = solution.placements[a.idx];
           const pb = solution.placements[b.idx];

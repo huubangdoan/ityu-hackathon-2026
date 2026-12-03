@@ -4,11 +4,38 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#21244D" />
-    <link rel="icon" type="image/png" href="/ityouth-logo.png" />
+    <link rel="icon" type="image/png" href="/ityouth-logo-192.png" />
     <title>IT Hackathon 2026</title>
+    <link rel="stylesheet" href="/src/styles/skeleton.css" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="sk-shell" role="status" aria-live="polite" aria-label="Loading">
+        <div class="sk-header">
+          <span class="sk sk-circle"></span>
+          <span style="flex:1;display:flex;flex-direction:column;gap:8px">
+            <span class="sk" style="height:16px;width:min(280px,60%)"></span>
+            <span class="sk" style="height:11px;width:min(200px,45%)"></span>
+          </span>
+        </div>
+        <div class="sk-grid">
+          <div class="sk-panel sk-side">
+            <span class="sk" style="height:20px;width:55%"></span>
+            <span class="sk" style="height:34px"></span>
+            <span class="sk sk-grow"></span>
+            <span class="sk" style="height:40px"></span>
+          </div>
+          <div class="sk-panel">
+            <span class="sk" style="height:34px"></span>
+            <span class="sk sk-grow"></span>
+          </div>
+          <div class="sk-panel sk-side">
+            <span class="sk" style="height:20px;width:55%"></span>
+            <span class="sk sk-grow"></span>
+          </div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

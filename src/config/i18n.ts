@@ -7,6 +7,7 @@ export interface CopyBundle {
   brandSubtitle: string;
   pageTitle: string;
   logoAlt: string;
+  loadingLabel: string;
   inputTitle: string;
   outputTitle: string;
   outputHint: string;
@@ -128,6 +129,7 @@ export const I18N: Record<Locale, CopyBundle> = {
     brandSubtitle: 'HCMIU',
     pageTitle: 'IT Hackathon 2026',
     logoAlt: 'Logo iTyouth, Trường Đại học Quốc tế',
+    loadingLabel: 'Đang tải…',
     inputTitle: 'JSON đầu vào',
     outputTitle: 'JSON đầu ra',
     outputHint: 'Tự cập nhật theo các mảnh trên tấm vải.',
@@ -302,6 +304,7 @@ export const I18N: Record<Locale, CopyBundle> = {
     brandSubtitle: 'HCMIU',
     pageTitle: 'IT Hackathon 2026',
     logoAlt: 'iTyouth logo, International University',
+    loadingLabel: 'Loading…',
     inputTitle: 'JSON input',
     outputTitle: 'JSON output',
     outputHint: 'Updates automatically from the pieces on the fabric.',
