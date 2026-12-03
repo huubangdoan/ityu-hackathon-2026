@@ -18,9 +18,9 @@ const ALLOWED_HEXES = new Set([
 ]);
 
 describe('strict palette with white background', () => {
-  it('defines only the 5 swatch hex colors plus white background', () => {
+  it('defines only the 4 swatch hex colors plus white background', () => {
     const values = Object.values(PALETTE);
-    expect(values).toHaveLength(6);
+    expect(values).toHaveLength(5);
     for (const hex of values) {
       expect(ALLOWED_HEXES.has(hex)).toBe(true);
     }
@@ -38,9 +38,9 @@ describe('strict palette with white background', () => {
     expect(hexMatches).toEqual([]);
   });
 
-  it('uses only palette colors in index.html favicon', () => {
+  it('uses a bundled image favicon, or only palette colors if it is an inline SVG', () => {
+    expect(indexHtml).toMatch(/<link rel="icon"[^>]*href="\/[\w.-]+\.png"|<link rel="icon"[^>]*%23/);
     const encodedHexes = indexHtml.match(/%23([0-9a-fA-F]{6})/g) ?? [];
-    expect(encodedHexes.length).toBeGreaterThan(0);
     for (const token of encodedHexes) {
       const hex = `#${token.slice(3).toUpperCase()}`;
       expect(ALLOWED_HEXES.has(hex)).toBe(true);
