@@ -207,7 +207,19 @@ export function App() {
     return set;
   }, [checkResult]);
 
-  const outputJson = JSON.stringify({ placements: items.map(item => ({ set_id: item.kit, piece_id: placementDisplayLabel(preset, items, item), rotation: item.rot, x: item.x, y: item.y })) }, null, 2);
+  const outputJson = formatInputJson(JSON.stringify({ placements: items.map(item => {
+    const piece = preset.pieces.find(candidate => candidate.id === item.piece);
+    const placement = { set_id: item.kit, piece_id: placementDisplayLabel(preset, items, item) };
+    if (piece?.circleRadius !== undefined) {
+      return { ...placement, center: [cleanCoordinate(item.x + piece.circleRadius), cleanCoordinate(item.y + piece.circleRadius)] };
+    }
+    return {
+      ...placement,
+      vertices: piece
+        ? transformPlacement(piece.polygon, item.rot as Rotation, item.x, item.y).map(([x, y]) => [cleanCoordinate(x), cleanCoordinate(y)])
+        : [],
+    };
+  }) }, null, 2));
 
   const applyJson = (source: string, sourceId = activeSourceId) => {
     setInputJson(source);
@@ -239,17 +251,17 @@ export function App() {
         const placement = value as Record<string, unknown>;
         const piece = resolveOutputPiece(preset, placement.piece_ref, placement.piece_id);
         if (!piece) throw new Error(copy.outputImportUnknownPiece(String(placement.piece_id ?? '')));
-        if (!Number.isInteger(placement.set_id) || (placement.set_id as number) < 0 ||
-          !Number.isFinite(placement.rotation) || !Number.isFinite(placement.x) || !Number.isFinite(placement.y)) {
+        const transform = parseOutputTransform(piece, placement);
+        if (!Number.isInteger(placement.set_id) || (placement.set_id as number) < 0 || !transform) {
           throw new Error(copy.outputImportInvalid);
         }
         return {
           uid: `piece-${uidCounterRef.current++}-${index}`,
           piece: piece.id,
           kit: placement.set_id as number,
-          rot: placement.rotation as number,
-          x: placement.x as number,
-          y: placement.y as number,
+          rot: transform.rotation,
+          x: transform.x,
+          y: transform.y,
         };
       });
 
@@ -296,14 +308,11 @@ export function App() {
 
     let occupied = [...cutItems, ...currentItems];
     const additions: PlacedItem[] = [];
-    const piecesToPlace = activePieces
-      .flatMap(piece => Array.from({ length:piece.count }, () => piece))
-      .sort((a, b) => area(b.polygon) - area(a.polygon));
+    const piecesToPlace = activePieces.flatMap(piece => Array.from({ length:piece.count }, () => piece));
     const setId = setIdCounterRef.current;
     for (const piece of piecesToPlace) {
       const uid=`piece-${uidCounterRef.current++}`;
-      const placed = findAvailablePlacement(preset, piece.id, occupied, uid)
-        ?? createPlacedItem(preset, piece.id, occupied, uid);
+      const placed = createPlacedItem(preset, piece.id, occupied, uid);
       if (!placed) continue;
       const inSet = { ...placed, kit:setId };
       additions.push(inSet);
@@ -566,6 +575,44 @@ function resolveOutputPiece(preset: GarmentPreset, pieceRef: unknown, pieceId: u
     return /^\d+$/.test(pieceId.slice(piece.displayCode.length));
   });
   return displayMatches.length === 1 ? displayMatches[0] : null;
+}
+
+function cleanCoordinate(value: number): number {
+  const cleaned = Number(value.toFixed(6));
+  return Object.is(cleaned, -0) ? 0 : cleaned;
+}
+
+function parseOutputTransform(piece: GarmentPreset['pieces'][number], placement: Record<string, unknown>) {
+  if (piece.circleRadius !== undefined && Array.isArray(placement.center) && placement.center.length === 2 &&
+    placement.center.every(value => typeof value === 'number' && Number.isFinite(value))) {
+    return {
+      rotation: 0,
+      x: cleanCoordinate((placement.center[0] as number) - piece.circleRadius),
+      y: cleanCoordinate((placement.center[1] as number) - piece.circleRadius),
+    };
+  }
+
+  if (piece.circleRadius === undefined && Array.isArray(placement.vertices) &&
+    placement.vertices.length === piece.polygon.length &&
+    placement.vertices.every(point => Array.isArray(point) && point.length === 2 && point.every(value => typeof value === 'number' && Number.isFinite(value)))) {
+    const vertices = placement.vertices as [number, number][];
+    for (const rotation of [0, 90, 180, 270] as const) {
+      const base = transformPlacement(piece.polygon, rotation, 0, 0);
+      const x = cleanCoordinate(vertices[0][0] - base[0][0]);
+      const y = cleanCoordinate(vertices[0][1] - base[0][1]);
+      const placed = transformPlacement(piece.polygon, rotation, x, y);
+      if (placed.every(([px, py], index) => Math.abs(px - vertices[index][0]) < 1e-5 && Math.abs(py - vertices[index][1]) < 1e-5)) {
+        return { rotation, x, y };
+      }
+    }
+  }
+
+  if (typeof placement.rotation === 'number' && Number.isFinite(placement.rotation) &&
+    typeof placement.x === 'number' && Number.isFinite(placement.x) &&
+    typeof placement.y === 'number' && Number.isFinite(placement.y)) {
+    return { rotation: placement.rotation, x: placement.x, y: placement.y };
+  }
+  return null;
 }
 
 function placementDisplayLabel(preset: GarmentPreset, items: readonly PlacedItem[], target: PlacedItem): string {
